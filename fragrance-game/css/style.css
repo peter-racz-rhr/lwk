@@ -275,7 +275,7 @@ figcaption:has(.bottle__name:empty) { display: none; }
   display: grid; align-content: space-between; gap: 3px;
 }
 .tile__k { font-size: 10.5px; line-height: 1; opacity: 0.7; }
-.tile__v { font-size: 13px; font-weight: 500; line-height: 1.2; overflow-wrap: break-word; hyphens: auto; }
+.tile__v { font-size: 13px; font-weight: 500; line-height: 1.2; min-width: 0; overflow-wrap: anywhere; hyphens: auto; }
 .tile__v b { font-weight: 600; }
 .tile--hit { background: var(--hit); color: var(--hit-ink); }
 .tile--near { background: var(--near); color: var(--near-ink); }

@@ -426,7 +426,18 @@
 
   // Desktop: if the note pyramid would run past the bottom of the screen, step down to
   // tighter bar sizes (and finally two bars per row) until it fits.
+  // Guess tiles are narrow on phones: shrink a value until its longest word fits, so names
+  // like "Guerlain" never spill out or break mid-word. Below 8px it may wrap anywhere instead.
+  function fitTiles() {
+    document.querySelectorAll(".tile__v").forEach((v) => {
+      v.style.fontSize = ""; v.style.overflowWrap = "normal";
+      let size = parseFloat(getComputedStyle(v).fontSize);
+      while (v.scrollWidth > v.clientWidth + 0.5 && size > 8) { size -= 0.5; v.style.fontSize = size + "px"; }
+      v.style.overflowWrap = "";
+    });
+  }
   function fitNotes() {
+    fitTiles();
     const notes = $("#notes"), col = document.querySelector(".col--mid");
     notes.classList.remove("fit-1", "fit-2", "fit-3", "grow-1", "grow-2", "shrink-1", "shrink-2");
     if (phone()) {
@@ -492,7 +503,7 @@
       return '<li class="guess' + (animate && idx === 0 ? " guess--new" : "") + (n - 1 - idx === cur ? " is-current" : "") + '">' +
         '<p class="guess__name"><strong>' + esc(g.name) + "</strong> " + esc(g.brand) + "</p>" +
         '<div class="tiles">' + compare(g, game.target).map((c, i) =>
-          '<div class="tile tile--' + c.state + '" style="--i:' + i + '"><span class="tile__k">' + c.label + '</span><span class="tile__v">' + esc(c.value) +
+          '<div class="tile tile--' + c.state + '" style="--i:' + i + '"><span class="tile__k">' + c.label + '</span><span class="tile__v">' + esc(c.value).replace(/(&amp;|\/)/g, "$1<wbr>") +
           (c.dir ? ' <b aria-label="' + (c.dir > 0 ? "answer is higher" : "answer is lower") + '">' + ARROW[c.dir] + "</b>" : "") + "</span></div>").join("") +
         "</div></li>";
     }).join("");
