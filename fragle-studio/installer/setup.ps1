@@ -101,6 +101,9 @@ try {
     Push-Location $App
     & (Join-Path $nodeDir 'npm.cmd') install --no-audit --no-fund --loglevel=error
     if ($LASTEXITCODE -ne 0) { Pop-Location; throw 'Could not install the renderer.' }
+    # a setup that was cut off earlier can leave a lock behind that blocks the download
+    $lock = Join-Path $env:LOCALAPPDATA 'ms-playwright\__dirlock'
+    if (Test-Path $lock) { Remove-Item -Recurse -Force $lock -ErrorAction SilentlyContinue }
     & (Join-Path $nodeDir 'npx.cmd') playwright install chromium
     if ($LASTEXITCODE -ne 0) { Pop-Location; throw "Could not download the renderer's browser." }
     Pop-Location
