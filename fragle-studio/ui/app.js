@@ -306,6 +306,37 @@ let weekStart = (() => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate
 let calScrolled = false;
 const dayDate = (i) => { const d = new Date(weekStart); d.setDate(d.getDate() + i); return d; };
 
+let selecting = false;
+const selected = new Set();
+function renderSel() {
+  $("#sel-bar").hidden = !selecting;
+  $("#sel-mode").setAttribute("aria-pressed", String(selecting));
+  $("#sel-mode").textContent = selecting ? "Selecting…" : "Select";
+  $("#cal").classList.toggle("selecting", selecting);
+  $("#sel-n").textContent = `${selected.size} selected`;
+  $("#sel-remove").disabled = !selected.size;
+  $$(".ev[data-open]").forEach((el) => el.classList.toggle("sel", selected.has(el.dataset.open)));
+}
+function setSelecting(on) { selecting = on; if (!on) selected.clear(); renderSel(); }
+$("#sel-mode").addEventListener("click", () => setSelecting(!selecting));
+$("#sel-cancel").addEventListener("click", () => setSelecting(false));
+$("#sel-week").addEventListener("click", () => {
+  const a = weekStart.getTime() / 1000, b = a + 7 * 86400;
+  scheduled().filter((v) => v.scheduled_at >= a && v.scheduled_at < b && !isPosting(v)).forEach((v) => selected.add(v.id));
+  renderSel();
+});
+$("#sel-all").addEventListener("click", () => { scheduled().filter((v) => !isPosting(v)).forEach((v) => selected.add(v.id)); renderSel(); });
+$("#sel-remove").addEventListener("click", async () => {
+  if (!selected.size) return;
+  const ids = [...selected];
+  try {
+    const r = await api("/api/schedule/clear", { ids });
+    toast(`Took ${r.removed} post${r.removed === 1 ? "" : "s"} off the calendar`);
+  } catch (err) { toast(err.message); }
+  setSelecting(false);
+  refresh(true);
+});
+
 function renderCalendar() {
   const end = dayDate(6);
   const same = weekStart.getMonth() === end.getMonth();
@@ -326,13 +357,14 @@ function renderCalendar() {
       const v = it.v, p = isPosting(v), late = it.kind === "sched" && it.t < now() && !p;
       const cls = it.kind === "posted" ? "posted" : p ? "posting" : late ? "late" : "";
       evs += `<div class="ev ${cls}" role="button" tabindex="0" data-open="${esc(v.id)}" ${it.kind === "sched" && !p ? `draggable="true" data-drag="${esc(v.id)}"` : ""}
-        style="top:${top}px;${shift ? "left:50%;" : ""}" title="${esc(hm(it.t) + " · " + v.hook)}"><img src="${esc(v.poster)}" alt=""><div><b>${hm(it.t)}${it.kind === "posted" ? " ✓" : p ? " · posting" : late ? " · overdue" : ""}</b><span>${esc(v.hook)}</span></div></div>`;
+        style="top:${top}px;${shift ? "left:50%;" : ""}" title="${esc(hm(it.t) + " · " + v.hook)}">${it.kind === "sched" && !p ? `<span class="tick" aria-hidden="true">✓</span>` : ""}<img src="${esc(v.poster)}" alt=""><div><b>${hm(it.t)}${it.kind === "posted" ? " ✓" : p ? " · posting" : late ? " · overdue" : ""}</b><span>${esc(v.hook)}</span></div></div>`;
     }
     const nowLine = k === todayK ? `<div class="now-line" style="top:${(new Date().getHours() * 60 + new Date().getMinutes()) / 60 * HOUR}px"></div>` : "";
     body += `<div class="daycol ${ts + 86400 < now() ? "past" : ""} ${k === todayK ? "today" : ""}" data-day="${i}">${evs}${nowLine}</div>`;
   }
   $("#cal-head").innerHTML = head;
   $("#cal-body").innerHTML = body;
+  renderSel();
   if (!calScrolled && page === "posts") {
     const first = sch.find((v) => v.scheduled_at >= weekStart.getTime() / 1000);
     $("#cal-scroll").scrollTop = Math.max(0, (first ? new Date(first.scheduled_at * 1000).getHours() - 1.5 : 8) * HOUR);
@@ -438,9 +470,10 @@ function renderTimes() {
 $("#per").addEventListener("change", () => { times = null; renderTimes(); });
 $("#times").addEventListener("change", (e) => { if (e.target.dataset.ti) times[+e.target.dataset.ti] = e.target.value; });
 $("#fill").addEventListener("click", async () => {
-  if (!ready().length) return toast("No ready videos to schedule.");
+  if ($("#replace").checked && scheduled().length && !confirm(`Take the ${scheduled().length} scheduled posts off and plan them again with these times?`)) return;
+  if (!ready().length && !$("#replace").checked) return toast("Everything is already scheduled. Tick “Replace what's already scheduled” to plan it again.");
   try {
-    const r = await api("/api/schedule/fill", { times, days: +$("#days").value, vary: $("#vary").checked });
+    const r = await api("/api/schedule/fill", { times, days: +$("#days").value, vary: $("#vary").checked, replace: $("#replace").checked });
     toast(r.placed ? `Scheduled ${r.placed} video${r.placed === 1 ? "" : "s"}` : "No free slots in that range. Pick more days or times.");
     refresh(true);
   } catch (err) { toast(err.message); }
@@ -551,6 +584,13 @@ function setPage(p) {
 }
 $(".nav").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) setPage(b.dataset.page); });
 document.addEventListener("click", (e) => {
+  const evEl = e.target.closest(".ev[data-drag]");
+  if (evEl && (selecting || e.ctrlKey || e.shiftKey || e.metaKey)) {
+    if (!selecting) setSelecting(true);
+    const id = evEl.dataset.open;
+    selected.has(id) ? selected.delete(id) : selected.add(id);
+    return renderSel();
+  }
   const g = e.target.closest("[data-goto]");
   if (g) return setPage(g.dataset.goto);
   if (e.target.closest(".drag") && dragging) return;

@@ -423,16 +423,23 @@ class Handler(SimpleHTTPRequestHandler):
             if path == "/api/schedule/fill":
                 b = self.body()
                 times = [t for t in b.get("times", []) if re.fullmatch(r"\d\d:\d\d", str(t))][:6] or ["18:00"]
+                if b.get("replace"):
+                    for v in list_videos():
+                        if v["scheduled_at"] and not v["posted"] and v["id"] not in posting:
+                            update_reel(v["id"], scheduled_at=None)
                 cfg = instagram.load()
                 cfg.update(times=times, per_day=len(times))
                 instagram.save(cfg)
                 n = fill_schedule(times, max(1, min(60, int(b.get("days", 14)))), bool(b.get("vary", True)))
                 return self.send_json({"ok": True, "placed": n})
             if path == "/api/schedule/clear":
+                ids = self.body().get("ids")  # None = everything upcoming
+                n = 0
                 for v in list_videos():
-                    if v["scheduled_at"] and not v["posted"]:
+                    if v["scheduled_at"] and not v["posted"] and v["id"] not in posting and (ids is None or v["id"] in ids):
                         update_reel(v["id"], scheduled_at=None)
-                return self.send_json({"ok": True})
+                        n += 1
+                return self.send_json({"ok": True, "removed": n})
             if path == "/api/stats/refresh":
                 refresh_stats()
                 return self.send_json({**load_stats(), **stats_state})

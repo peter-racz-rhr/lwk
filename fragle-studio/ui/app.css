@@ -398,3 +398,14 @@ textarea { width: 100%; resize: vertical; background: var(--bg); border: 1px sol
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 .check { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); margin-bottom: 10px; cursor: pointer; }
 .check input { accent-color: var(--accent); width: 16px; height: 16px; }
+.sel-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 14px; margin-bottom: 12px; border-radius: 12px; border: 1px solid #6b4a2a; background: #241a10; position: sticky; top: 8px; z-index: 10; }
+.sel-bar b { font-weight: 600; margin-right: 6px; }
+.sel-sp { flex: 1; }
+.danger-btn { border-color: #6b3328; color: #ffb3a6; }
+.danger-btn:hover { background: #3a1a14; }
+#sel-mode[aria-pressed=true] { background: var(--accent); color: #1a1208; border-color: var(--accent); }
+.selecting .ev:not(.posted):not(.posting) { cursor: pointer; }
+.ev.sel { border: 2px solid var(--accent); background: #4a3315; box-shadow: 0 0 0 2px #f2a65a44; }
+.ev .tick { position: absolute; top: 3px; right: 3px; width: 16px; height: 16px; border-radius: 50%; border: 1.5px solid var(--muted); background: #0008; display: none; font-size: 10px; line-height: 13px; text-align: center; color: #1a1208; }
+.selecting .ev:not(.posted):not(.posting) .tick { display: block; }
+.ev.sel .tick { background: var(--accent); border-color: var(--accent); }
