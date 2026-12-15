@@ -58,27 +58,59 @@ def _call(method, url, params=None, data=None, headers=None, timeout=60):
         raise IGError(f"Couldn't reach Instagram: {e.reason}")
 
 
+def _hosts(token):
+    if OVERRIDE:
+        return [OVERRIDE.rstrip("/")]
+    ig, fb = "https://graph.instagram.com", "https://graph.facebook.com"
+    return [ig, fb] if token.startswith("IG") else [fb, ig]
+
+
+def _find_account(host, token):
+    """Every way Meta lets a token say which Instagram account it belongs to."""
+    tries = [("me", {"fields": "user_id,username"}), ("me", {"fields": "id,username"}),
+             ("me/accounts", {"fields": "instagram_business_account{id,username}"})]
+    last = None
+    for path, params in tries:
+        try:
+            r = _call("GET", f"{host}/{path}", dict(params, access_token=token))
+        except IGError as e:
+            last = e
+            continue
+        if path == "me/accounts":
+            for page in r.get("data", []):
+                acct = page.get("instagram_business_account") or {}
+                if acct.get("id"):
+                    return str(acct["id"]), acct.get("username")
+        elif r.get("username"):
+            return str(r.get("user_id") or r.get("id")), r["username"]
+    raise last or IGError("Couldn't find the Instagram account for this token.")
+
+
 def connect(token, account_id=""):
     """Checks the token, finds the Instagram account, and saves both. Returns the username."""
-    token, account_id = token.strip(), str(account_id or "").strip()
+    token, account_id = "".join(token.split()), str(account_id or "").strip()
     if len(token) < 20:
         raise IGError("That doesn't look like a token. Copy the whole long code from Meta.")
-    host = f"{_host(token)}/{VERSION}"
-    if not account_id:
-        me = _call("GET", f"{host}/me", {"fields": "user_id,username", "access_token": token})
-        account_id = str(me.get("user_id") or me.get("id") or "")
-        if not account_id:
-            raise IGError("Couldn't find the Instagram account for this token. Paste the account ID too.")
-    info = _call("GET", f"{host}/{account_id}", {"fields": "username", "access_token": token})
-    username = info.get("username")
-    if not username:
-        raise IGError("This token can't see that Instagram account. Check the account ID.")
-    cfg = load()
-    cfg.update(token=token, account_id=account_id, username=username, connected_at=time.time())
-    cfg.setdefault("auto", False)
-    cfg.setdefault("per_day", 1)
-    save(cfg)
-    return username
+    errors = []
+    for base in _hosts(token):
+        host = f"{base}/{VERSION}"
+        try:
+            acct, username = account_id, None
+            if not acct:
+                acct, username = _find_account(host, token)
+            info = _call("GET", f"{host}/{acct}", {"fields": "username", "access_token": token})
+            username = info.get("username") or username
+            if not username:
+                raise IGError("This token can't see that Instagram account. Check the account ID.")
+        except IGError as e:
+            errors.append(str(e))
+            continue
+        cfg = load()
+        cfg.update(token=token, account_id=acct, username=username, host=base, connected_at=time.time())
+        cfg.setdefault("per_day", 2)
+        save(cfg)
+        return username
+    raise IGError(errors[0] if errors else "Couldn't connect.")
 
 
 def disconnect():
@@ -95,7 +127,7 @@ def publish_reel(video_path, caption, progress=lambda step: None):
     token, account = cfg.get("token"), cfg.get("account_id")
     if not token or not account:
         raise IGError("Instagram isn't connected yet.")
-    host = f"{_host(token)}/{VERSION}"
+    host = f"{cfg.get('host') or _host(token)}/{VERSION}"
 
     progress("Preparing")
     c = _call("POST", f"{host}/{account}/media", {"media_type": "REELS", "upload_type": "resumable", "caption": caption,
