@@ -9,7 +9,7 @@ from urllib.parse import unquote, urlparse
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, ROOT)
-from pipeline import ideas, installer, instagram, video  # noqa: E402
+from pipeline import ideas, installer, instagram, updater, video  # noqa: E402
 
 if sys.platform.startswith("win"):
     # No black console windows popping up for ffmpeg/node while the app works.
@@ -340,7 +340,8 @@ class Handler(SimpleHTTPRequestHandler):
             with lock:
                 js = [dict(j) for j in jobs[-20:]]
             return self.send_json({"videos": list_videos(), "jobs": js, "checks": checks(), "setup": installer.state,
-                                   "ig": ig_public(), "posting": posting, "now": time.time()})
+                                   "ig": ig_public(), "posting": posting, "now": time.time(),
+                                   "version": updater.current(), "update": updater.state})
         top = path.strip("/").split("/")[0]
         if top not in ("ui", "library", "pipeline", "work"):
             return self.send_error(404)
@@ -385,6 +386,14 @@ class Handler(SimpleHTTPRequestHandler):
                 for v in list_videos():
                     if v["scheduled_at"] and not v["posted"]:
                         update_reel(v["id"], scheduled_at=None)
+                return self.send_json({"ok": True})
+            if path == "/api/update":
+                def run():
+                    if updater.check_and_apply():
+                        while busy():
+                            time.sleep(30)
+                        restart()
+                threading.Thread(target=run, daemon=True).start()
                 return self.send_json({"ok": True})
             if path == "/api/quit":
                 self.send_json({"ok": True})
@@ -437,26 +446,67 @@ class Handler(SimpleHTTPRequestHandler):
         return self.send_json({"error": "not found"}, 404)
 
 
+SRV = None
+
+
+def busy():
+    with lock:
+        running = any(j["status"] in ("queued", "writing", "rendering") for j in jobs)
+    soon = any(v["scheduled_at"] and not v["posted"] and abs(v["scheduled_at"] - time.time()) < 180 for v in list_videos())
+    return running or bool(posting) or installer.state.get("running") or soon
+
+
+def restart():
+    """Starts a fresh copy of the app (with the new files) and ends this one."""
+    SRV.shutdown()
+    SRV.server_close()
+    subprocess.Popen([sys.executable, os.path.join(ROOT, "server.py"), "--no-browser", "--restarted"], cwd=ROOT)
+    os._exit(0)
+
+
+def auto_update():
+    if not updater.enabled():
+        return
+    time.sleep(8)
+    while True:
+        if updater.check_and_apply():
+            while busy():  # never restart in the middle of a render or a post
+                time.sleep(60)
+            restart()
+        time.sleep(3 * 3600)
+
+
 def main():
     os.makedirs(LIB, exist_ok=True)
     url = f"http://127.0.0.1:{PORT}"
-    try:  # already running (icon clicked twice)? just show it
-        urllib.request.urlopen(url + "/api/state", timeout=2)
-        webbrowser.open(url)
-        return
-    except OSError:
-        pass
+    global SRV
+    restarted = "--restarted" in sys.argv
+    if not restarted:
+        try:  # already running (icon clicked twice)? just show it
+            urllib.request.urlopen(url + "/api/state", timeout=2)
+            webbrowser.open(url)
+            return
+        except OSError:
+            pass
     ThreadingHTTPServer.allow_reuse_address = not sys.platform.startswith("win")
-    try:
-        srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
-    except OSError:  # already running (icon clicked twice): just show it
-        webbrowser.open(url)
+    srv = None
+    for _ in range(40 if restarted else 1):  # after an update the old copy may need a moment to let go of the port
+        try:
+            srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+            break
+        except OSError:
+            time.sleep(.5)
+    if srv is None:  # already running (icon clicked twice): just show it
+        if not restarted:
+            webbrowser.open(url)
         return
+    SRV = srv
     installer.refresh_path()
     threading.Thread(target=worker, daemon=True).start()
     threading.Thread(target=scheduler, daemon=True).start()
     threading.Thread(target=refresh_posters, daemon=True).start()
     threading.Thread(target=installer.make_shortcut, daemon=True).start()
+    threading.Thread(target=auto_update, daemon=True).start()
     print(f"Fragle Studio is running at {url}  (close this window to stop it)")
     if "--no-browser" not in sys.argv:
         threading.Timer(.8, lambda: webbrowser.open(url)).start()

@@ -371,3 +371,6 @@ input[type=datetime-local]:hover, input[type=time]:hover, select:hover { border-
   .ag-act input { flex: 1; }
   .top-r { gap: 6px; }
 }
+
+.foot { margin-top: 40px; color: var(--faint); font-size: 12px; text-align: center; }
+.foot .link { font-size: 12px; color: var(--faint); }

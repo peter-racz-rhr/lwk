@@ -29,6 +29,8 @@ def main():
             for n in names:
                 full = os.path.join(d, n)
                 z.write(full, os.path.relpath(full, ROOT).replace(os.sep, "/"), zipfile.ZIP_STORED if n.endswith(".mp4") else zipfile.ZIP_DEFLATED)
+        sha = subprocess.run(["git", "log", "-1", "--format=%H", "--", "."], cwd=ROOT, capture_output=True, text=True).stdout.strip()
+        z.writestr("VERSION", sha)  # lets the app's auto-updater know what it has
     b64 = base64.encodebytes(buf.getvalue()).decode().replace("\n", "\r\n")
     with open(os.path.join(HERE, "setup.ps1"), encoding="utf-8") as f:
         ps = f.read().replace("\r\n", "\n").replace("\n", "\r\n")

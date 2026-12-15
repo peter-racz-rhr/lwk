@@ -283,6 +283,7 @@ function render() {
   renderChecks();
   if ($("#ig").open) renderIG();
   if (current) { current = state.videos.find((x) => x.id === current.id) || current; renderDetailState(); }
+  renderVersion();
   const busy = state.jobs.some((j) => ["queued", "writing", "rendering"].includes(j.status)) || Object.keys(state.posting || {}).length;
   document.querySelector(".brand .bars").classList.toggle("busy", !!busy);
 }
@@ -475,6 +476,27 @@ $("#quit").addEventListener("click", async () => {
   document.body.innerHTML = `<p class="empty">Fragle Studio is closed. Open it again from the icon on your desktop.</p>`;
 });
 
+/* ---------- updates ---------- */
+let seenVersion = null;
+function renderVersion() {
+  const u = state.update || {};
+  const v = state.version ? "v " + state.version.slice(0, 7) : "";
+  const msg = { checking: "checking for updates…", downloading: "downloading an update…", ready: "update ready, restarting when idle…", error: "couldn't check for updates" }[u.status];
+  $("#ver").textContent = [v, msg].filter(Boolean).join(" · ");
+  $("#upd").hidden = ["checking", "downloading", "ready"].includes(u.status);
+  if (state.version && seenVersion && state.version !== seenVersion) {
+    try { sessionStorage.setItem("fragle-updated", "1"); } catch {}
+    location.reload();
+  }
+  if (state.version) seenVersion = state.version;
+}
+$("#upd").addEventListener("click", async () => {
+  await api("/api/update", {}).catch((e) => toast(e.message));
+  toast("Checking for updates…");
+  setTimeout(() => refresh(true), 1500);
+});
+try { if (sessionStorage.getItem("fragle-updated")) { sessionStorage.removeItem("fragle-updated"); setTimeout(() => toast("Fragle Studio updated"), 600); } } catch {}
+
 /* ---------- polling ---------- */
 async function refresh(force) {
   try {
@@ -491,7 +513,8 @@ async function refresh(force) {
     }
   } catch {
     if (!loaded) { loaded = true; render(); }
-    toast("Can't reach Fragle Studio. Is it still running?");
+    if ((state.update || {}).status === "ready") toast("Updating… back in a few seconds");
+    else toast("Can't reach Fragle Studio. Is it still running?");
   }
 }
 function loop() {

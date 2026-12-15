@@ -11,3 +11,5 @@ library/*
 !library/_img/
 library/_img/*
 !library/_img/.gitkeep
+VERSION
+update.json
