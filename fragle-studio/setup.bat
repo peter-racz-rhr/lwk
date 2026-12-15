@@ -5,19 +5,26 @@ echo.
 echo  Fragle Studio setup. This takes a few minutes, once.
 echo.
 
-where python >nul 2>nul || (
+set PY=
+set NEW=
+py -3 --version >nul 2>nul && set PY=py -3
+if not defined PY python --version >nul 2>nul && set PY=python
+if not defined PY (
   echo  Installing Python...
   winget install -e --id Python.Python.3.12 --accept-source-agreements --accept-package-agreements
+  set NEW=1
 )
 where node >nul 2>nul || (
   echo  Installing Node.js...
   winget install -e --id OpenJS.NodeJS.LTS --accept-source-agreements --accept-package-agreements
+  set NEW=1
 )
 where ffmpeg >nul 2>nul || (
   echo  Installing ffmpeg...
   winget install -e --id Gyan.FFmpeg --accept-source-agreements --accept-package-agreements
+  set NEW=1
 )
-where python >nul 2>nul || (
+if defined NEW (
   echo.
   echo  Python, Node or ffmpeg was just installed. Close this window and double-click setup.bat again.
   pause
@@ -25,12 +32,12 @@ where python >nul 2>nul || (
 )
 
 echo  Installing Python packages...
-python -m pip install --upgrade -r requirements.txt || goto :fail
+%PY% -m pip install --upgrade -r requirements.txt || goto :fail
 echo  Installing the video renderer...
 call npm install || goto :fail
 call npx playwright install chromium || goto :fail
 echo  Downloading the voice model...
-python pipeline\setup_models.py || goto :fail
+%PY% pipeline\setup_models.py || goto :fail
 
 where claude >nul 2>nul || (
   echo.

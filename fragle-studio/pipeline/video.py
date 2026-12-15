@@ -7,7 +7,6 @@ The spec (saved as reel.json next to the video):
 import json, os, shutil, subprocess, sys, urllib.request
 from html import escape
 
-from . import voice
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HERE = os.path.join(ROOT, "pipeline")
@@ -92,6 +91,7 @@ def build(reel, port, progress=lambda step, pct=None: None):
     os.makedirs(out_dir, exist_ok=True)
     os.makedirs(work, exist_ok=True)
 
+    from . import voice  # loaded here so the app still opens before setup has finished
     progress("Recording voice")
     reel["img"] = fetch_image(reel["fid"])
     vo = os.path.join(work, "vo.wav")
