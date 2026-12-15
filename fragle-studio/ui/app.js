@@ -98,14 +98,33 @@ function render() {
 }
 
 function renderChecks() {
-  const c = state.checks, box = $("#setup"), missing = [];
-  if (!c.claude) missing.push("Claude Code isn't installed or isn't on PATH. Install it, run <code>claude</code> once and log in.");
-  if (!c.ffmpeg) missing.push("ffmpeg is missing. Run <code>setup.bat</code>.");
-  if (!c.node || !c.playwright) missing.push("The video renderer isn't installed. Run <code>setup.bat</code>.");
-  if (!c.models) missing.push("The voice model isn't downloaded. Run <code>setup.bat</code>.");
-  box.hidden = !missing.length;
-  box.innerHTML = missing.length ? `<b>Can't make new videos yet.</b> ${missing.join(" ")}` : "";
-  $("#go").disabled = !!missing.length;
+  const c = state.checks, su = state.setup || {}, box = $("#setup"), missing = [];
+  if (!c.ffmpeg) missing.push("ffmpeg");
+  if (!c.node || !c.playwright) missing.push("the video renderer");
+  if (!c.packages) missing.push("the voice packages");
+  if (!c.models) missing.push("Bella's voice");
+  let html = "";
+  if (!c.claude) {
+    html += `<p><b>Claude Code wasn't found.</b> Install it, open a terminal, type <code>claude</code> and log in once. Then reopen Fragle Studio.</p>`;
+  }
+  if (su.running) {
+    html += `<div class="su-row"><span class="bars busy" aria-hidden="true"><i></i><i></i><i></i></span><div><b>${esc(su.step || "Setting up")}${su.pct != null ? ` ${su.pct}%` : ""}</b>
+      <p>This runs once and takes a few minutes. Windows may ask for permission: click Yes.</p></div></div>`;
+  } else if (missing.length) {
+    html += `<div class="su-row"><div><b>One-time setup needed.</b> <span>Missing: ${missing.join(", ")}.</span>
+      ${su.error ? `<p class="su-err">Last try failed: ${esc(su.error)}</p>` : ""}</div>
+      <button class="primary" id="su-go">${su.error ? "Try again" : "Set up now"}</button></div>`;
+  }
+  box.hidden = !html;
+  box.innerHTML = html;
+  box.classList.toggle("ok", !!su.running);
+  $("#go").disabled = !!(missing.length || !c.claude || su.running);
+  const btn = $("#su-go");
+  if (btn) btn.onclick = async () => {
+    btn.disabled = true;
+    try { await api("/api/setup", {}); toast("Setting up. You can leave this open."); } catch (err) { toast(err.message); }
+    refresh();
+  };
 }
 
 /* ---------- detail ---------- */
@@ -219,6 +238,12 @@ $("#d-delete").addEventListener("click", async () => {
   } catch (err) { toast(err.message); }
 });
 
+$("#quit").addEventListener("click", async () => {
+  if (!confirm("Close Fragle Studio? Videos that are still being made will stop.")) return;
+  await api("/api/quit", {}).catch(() => {});
+  document.body.innerHTML = `<p class="empty">Fragle Studio is closed. Open it again from the icon on your desktop.</p>`;
+});
+
 /* ---------- polling ---------- */
 async function refresh() {
   try {
@@ -237,7 +262,7 @@ async function refresh() {
 }
 
 function loop() {
-  const busy = state.jobs.some((j) => ["queued", "writing", "rendering"].includes(j.status));
+  const busy = state.jobs.some((j) => ["queued", "writing", "rendering"].includes(j.status)) || (state.setup || {}).running;
   setTimeout(() => refresh().then(loop), busy ? 1500 : 6000);
 }
 

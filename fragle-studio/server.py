@@ -3,13 +3,25 @@
 Run:  python server.py      (or double-click start.bat)  ->  http://127.0.0.1:8790
 Everything stays on this computer. New ideas come from the Claude Code you're logged into.
 """
-import json, mimetypes, os, re, shutil, subprocess, sys, threading, time, traceback, uuid, webbrowser
+import json, mimetypes, urllib.request, os, re, shutil, subprocess, sys, threading, time, traceback, uuid, webbrowser
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from urllib.parse import unquote, urlparse
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, ROOT)
-from pipeline import ideas, video  # noqa: E402
+from pipeline import ideas, installer, video  # noqa: E402
+
+if sys.platform.startswith("win"):
+    # No black console windows popping up for ffmpeg/node while the app works.
+    _Popen = subprocess.Popen
+
+    class _QuietPopen(_Popen):
+        def __init__(self, *a, **k):
+            k["creationflags"] = k.get("creationflags", 0) | 0x08000000  # CREATE_NO_WINDOW
+            super().__init__(*a, **k)
+    subprocess.Popen = _QuietPopen
+if sys.stdout is None:  # started from the desktop icon (pythonw): keep a log instead
+    sys.stdout = sys.stderr = open(os.path.join(ROOT, "studio.log"), "a", encoding="utf-8", buffering=1)
 
 PORT = int(os.environ.get("FRAGLE_STUDIO_PORT", "8790"))
 LIB = os.path.join(ROOT, "library")
@@ -97,9 +109,10 @@ def full_caption(line, tags):
 def checks():
     def has(cmd):
         return shutil.which(cmd) is not None
+    installer.refresh_path()
     models = all(os.path.isfile(os.path.join(ROOT, "models", f)) for f in ("kokoro-v1.0.onnx", "voices-v1.0.bin"))
     return {"claude": ideas.claude_path() is not None, "ffmpeg": has("ffmpeg"), "node": has("node"), "models": models,
-            "playwright": has_playwright()}
+            "playwright": has_playwright(), "packages": installer.has_python_packages()}
 
 
 _pw = None
@@ -108,10 +121,7 @@ _pw = None
 def has_playwright():
     global _pw
     if not _pw:  # checked until it's found, then remembered
-        try:
-            _pw = subprocess.run(["node", "-e", "require.resolve('playwright')"], cwd=ROOT, capture_output=True, timeout=20).returncode == 0
-        except (OSError, subprocess.SubprocessError):
-            _pw = False
+        _pw = installer.has_playwright()
     return _pw
 
 
@@ -217,7 +227,7 @@ class Handler(SimpleHTTPRequestHandler):
         if path == "/api/state":
             with lock:
                 js = [dict(j) for j in jobs[-20:]]
-            return self.send_json({"videos": list_videos(), "jobs": js, "checks": checks()})
+            return self.send_json({"videos": list_videos(), "jobs": js, "checks": checks(), "setup": installer.state})
         top = path.strip("/").split("/")[0]
         if top not in ("ui", "library", "pipeline", "work"):
             return self.send_error(404)
@@ -235,6 +245,15 @@ class Handler(SimpleHTTPRequestHandler):
                 count = max(1, min(10, int(b.get("count", 3))))
                 job = new_job(str(b.get("idea", ""))[:400], count)
                 return self.send_json({"job": job})
+            if path == "/api/setup":
+                if not installer.state["running"]:
+                    threading.Thread(target=installer.run_setup, daemon=True).start()
+                    installer.state["running"] = True
+                return self.send_json({"ok": True})
+            if path == "/api/quit":
+                self.send_json({"ok": True})
+                threading.Timer(.3, lambda: os._exit(0)).start()
+                return
             m = re.fullmatch(r"/api/videos/([\w-]+)/(posted|delete|reveal-folder)", path)
             if m:
                 vid, action = m.group(1), m.group(2)
@@ -267,9 +286,22 @@ class Handler(SimpleHTTPRequestHandler):
 
 def main():
     os.makedirs(LIB, exist_ok=True)
-    threading.Thread(target=worker, daemon=True).start()
-    srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
     url = f"http://127.0.0.1:{PORT}"
+    try:  # already running (icon clicked twice)? just show it
+        urllib.request.urlopen(url + "/api/state", timeout=2)
+        webbrowser.open(url)
+        return
+    except OSError:
+        pass
+    ThreadingHTTPServer.allow_reuse_address = not sys.platform.startswith("win")
+    try:
+        srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+    except OSError:  # already running (icon clicked twice): just show it
+        webbrowser.open(url)
+        return
+    installer.refresh_path()
+    threading.Thread(target=worker, daemon=True).start()
+    threading.Thread(target=installer.make_shortcut, daemon=True).start()
     print(f"Fragle Studio is running at {url}  (close this window to stop it)")
     if "--no-browser" not in sys.argv:
         threading.Timer(.8, lambda: webbrowser.open(url)).start()

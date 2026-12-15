@@ -9,12 +9,13 @@ A small app that runs on your own computer. It shows every Fragle Reel with its 
 ## First time (Windows)
 
 1. Install **Claude Code** if you haven't, open a terminal, type `claude`, and log in once.
-2. Double-click **`setup.bat`**. It installs Python, Node.js and ffmpeg if they're missing, plus the voice model (about 340 MB).
-   - If it says something was just installed, close the window and run `setup.bat` again.
+2. Double-click **`start.bat`**. The app opens in your browser.
+3. If it says **One-time setup needed**, press **Set up now**. It installs ffmpeg, the renderer and Bella's voice by itself. If Windows asks for permission, click Yes.
+4. A **Fragle Studio** icon is added to your Desktop and Start menu. From now on, just click that.
 
 ## Every day
 
-Double-click **`start.bat`**. Your browser opens on `http://127.0.0.1:8790`. Keep the black window open while you use the app, and close it to stop.
+Click the **Fragle Studio** icon. Your browser opens on `http://127.0.0.1:8790`. Press **Quit** (top right) to close it.
 
 - **Generate.** Type an idea (for example: *gym bros*, *Christmas*, *exes again*), or leave it empty. Pick 1, 3, 5 or 10, then press Generate.
   - Claude writes the hooks first. Then each video renders, which takes about 1 to 2 minutes per video.

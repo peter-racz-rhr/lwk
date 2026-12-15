@@ -198,3 +198,15 @@ textarea {
   dialog { overflow: auto; }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+.top-r { display: flex; align-items: center; gap: 14px; }
+.quit { border: 0; background: transparent; color: var(--faint); font-size: 13px; padding: 4px 6px; border-radius: 6px; }
+.quit:hover { color: var(--text); }
+.setup p { margin: 4px 0 0; }
+.setup.ok { border-color: var(--line-strong); background: var(--panel); color: var(--text); }
+.setup.ok p { color: var(--muted); }
+.su-row { display: flex; align-items: center; gap: 14px; justify-content: space-between; }
+.su-row > div { flex: 1; }
+.su-row .bars { flex: none; width: 24px; }
+.su-row .primary { flex: none; }
+.su-err { color: #f39a86; font-size: 13px; }
