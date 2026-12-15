@@ -3,11 +3,12 @@
 setup() deploys it with wrangler (Cloudflare's tool; the user logs in once in the browser),
 sync() keeps the Worker's copy of the schedule and videos up to date and reads back what was posted.
 """
-import hashlib, json, os, re, secrets, shutil, subprocess, sys, time, urllib.error, urllib.request
+import hashlib, html, json, os, re, secrets, shutil, subprocess, sys, time, urllib.error, urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CFG = os.path.join(ROOT, "cloud.json")
 SRC = os.path.join(ROOT, "cloud", "worker.js")
+SRC_FILES = ("worker.js", "mobile.html")  # the phone page is bundled into the Worker
 WORK = os.path.join(ROOT, "work", "cloud")
 WRANGLER = "wrangler@3.114.17"
 NAME = "fragle-poster"
@@ -83,15 +84,29 @@ def _run(args, timeout=600, stdin=None):
 
 def _toml(kv_id):
     return (f'name = "{NAME}"\nmain = "worker.js"\ncompatibility_date = "2024-11-01"\nworkers_dev = true\n\n'
-            f'[[kv_namespaces]]\nbinding = "FRAGLE"\nid = "{kv_id}"\n\n[triggers]\ncrons = ["*/5 * * * *"]\n')
+            f'[[kv_namespaces]]\nbinding = "FRAGLE"\nid = "{kv_id}"\n\n[triggers]\ncrons = ["*/5 * * * *"]\n\n'
+            '[[rules]]\ntype = "Text"\nglobs = ["**/*.html"]\nfallthrough = true\n')
+
+
+def _src_hash():
+    h = hashlib.sha1()
+    for name in SRC_FILES:
+        with open(os.path.join(ROOT, "cloud", name), "rb") as f:
+            h.update(f.read())
+    return h.hexdigest()
+
+
+def _copy_src():
+    os.makedirs(WORK, exist_ok=True)
+    for name in SRC_FILES:
+        shutil.copyfile(os.path.join(ROOT, "cloud", name), os.path.join(WORK, name))
 
 
 def setup(ig_cfg):
     """Runs in a thread. Each step updates `state` for the dashboard."""
     state.update(running=True, error=None, step="Getting Cloudflare's tool")
     try:
-        os.makedirs(WORK, exist_ok=True)
-        shutil.copyfile(SRC, os.path.join(WORK, "worker.js"))
+        _copy_src()
         code, out = _run(["whoami"], timeout=300)
         if code != 0 or "not authenticated" in out.lower() or "You are not" in out:
             state["step"] = "Log in to Cloudflare in the browser window, then press Allow"
@@ -132,7 +147,7 @@ def setup(ig_cfg):
         code, out = _run(["secret", "put", "APP_KEY"], stdin=key + "\n")
         if code != 0:
             raise RuntimeError("Couldn't lock the poster. " + _last_error(out))
-        c = load(); c.update(url=url, key=key, plan_hash=None, uploaded={}, since=time.time()); save(c)
+        c = load(); c.update(url=url, key=key, plan_hash=None, uploaded={}, since=time.time(), worker_hash=_src_hash(), mkey_pushed=False); save(c)
         state["step"] = "Checking it works"
         for _ in range(10):  # the secret takes a few seconds to reach the Worker
             try:
@@ -162,6 +177,62 @@ def turn_off():
     save(c)
 
 
+def redeploy_if_needed():
+    """After an app update brings a newer Worker (e.g. the phone page), puts it online. Uses the saved Cloudflare login."""
+    c = load()
+    if not enabled() or not c.get("kv_id") or c.get("worker_hash") == _src_hash():
+        return False
+    _copy_src()
+    with open(os.path.join(WORK, "wrangler.toml"), "w", encoding="utf-8") as f:
+        f.write(_toml(c["kv_id"]))
+    code, out = _run(["deploy"], timeout=600)
+    if code != 0:
+        raise RuntimeError("Couldn't update the cloud poster. " + _last_error(out))
+    c = load(); c["worker_hash"] = _src_hash(); save(c)
+    return True
+
+
+def ensure_phone_key():
+    """The phone page's own key (not the app's key), handed to the Worker once."""
+    c = load()
+    if not c.get("mkey"):
+        c["mkey"] = secrets.token_urlsafe(24); c["mkey_pushed"] = False; save(c)
+    if not c.get("mkey_pushed"):
+        call("POST", "/api/config", {"mkey": c["mkey"]})
+        c = load(); c["mkey_pushed"] = True; save(c)
+
+
+def reset_phone_key():
+    c = load(); c["mkey"] = secrets.token_urlsafe(24); c["mkey_pushed"] = False; save(c)
+    ensure_phone_key()
+
+
+def phone_url():
+    c = load()
+    if enabled() and c.get("mkey") and c.get("mkey_pushed") and c.get("worker_hash") == _src_hash():
+        return f"{c['url'].rstrip('/')}/m#k={c['mkey']}"
+    return None
+
+
+def pull_edits(apply):
+    """Takes changes made on the phone (new time, removed, caption) and applies them to the app's videos first."""
+    edits = call("GET", "/api/edits")
+    done = {}
+    for vid, e in (edits or {}).items():
+        try:
+            apply(vid, e)
+        except Exception:
+            continue
+        done[vid] = e.get("ts", 0)
+    if done:
+        call("POST", "/api/edits/clear", {"done": done})
+    return len(done)
+
+
+def _plain(hook):
+    return html.unescape(re.sub(r"<[^>]+>", " ", hook or "")).replace("  ", " ").strip()
+
+
 # ---------- keeping it in sync ----------
 def _fingerprint(path):
     st = os.stat(path)
@@ -187,9 +258,19 @@ def sync(videos, lib, on_posted, on_failed, progress=lambda msg: None):
                 call("PUT", f"/api/video/{v['id']}", raw=f.read(), timeout=300)
             u = uploaded[v["id"]] = {"fp": fp, "vk": secrets.token_hex(12)}
             save(c)
+        poster = os.path.join(lib, v["id"], "poster.jpg")
+        if not u.get("poster") and os.path.isfile(poster):  # cover picture for the phone page
+            try:
+                with open(poster, "rb") as f:
+                    call("PUT", f"/api/poster/{v['id']}", raw=f.read())
+                u["poster"] = True
+                save(c)
+            except Exception:
+                pass
         with open(os.path.join(lib, v["id"], "reel.json"), encoding="utf-8") as f:
-            caption = json.load(f).get("caption", "")
-        plan[v["id"]] = {"at": int(v["scheduled_at"]), "caption": caption, "vk": u["vk"]}
+            r = json.load(f)
+        plan[v["id"]] = {"at": int(v["scheduled_at"]), "caption": r.get("caption", ""), "vk": u["vk"], "hook": _plain(r.get("hook")),
+                         "answer": r.get("answer", ""), "notes": [n[0] if isinstance(n, list) else n for n in r.get("notes", [])][:3]}
     progress("Sending the schedule")
     h = hashlib.sha1(json.dumps(plan, sort_keys=True).encode()).hexdigest()
     if h != c.get("plan_hash"):

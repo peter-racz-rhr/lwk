@@ -889,25 +889,44 @@ refresh().then(loop);
 // ---------- open on phone ----------
 const REMOTE = !["127.0.0.1", "localhost"].includes(location.hostname);
 if (REMOTE) document.body.classList.add("remote");
+function qrSvg(url) {
+  const q = qrcode(0, "M");
+  q.addData(url);
+  q.make();
+  return q.createSvgTag({ cellSize: 6, margin: 3, scalable: true });
+}
 function renderPhone(st) {
+  phoneState = st;
+  $("#pc-ready").hidden = !st.cloud_url;
+  if (st.cloud_url) $("#pc-qr").innerHTML = qrSvg(st.cloud_url);
+  const wait = !st.cloud_on ? "Turn on cloud posting first (Posts page → the Cloud box). Then a QR code shows up here that works anywhere, even with this PC off."
+    : !st.cloud_url ? (st.cloud_error ? `Couldn't update the cloud poster: ${st.cloud_error}` : "Getting the phone page ready in the cloud… keep the app open, it takes about a minute.") : "";
+  $("#pc-wait").hidden = !wait;
+  $("#pc-wait").textContent = wait;
   $("#phone-off").hidden = st.on;
   $("#phone-onbox").hidden = !st.on;
+  if (st.on) $("#lan").open = true;
   $("#phone-err").textContent = st.error || (st.on && !st.url ? "This PC isn't on a network right now." : "");
   if (st.on && st.url) {
-    const q = qrcode(0, "M");
-    q.addData(st.url);
-    q.make();
-    $("#phone-qr").innerHTML = q.createSvgTag({ cellSize: 6, margin: 3, scalable: true });
+    $("#phone-qr").innerHTML = qrSvg(st.url);
     $("#phone-url").textContent = st.url.split("?")[0];
     $("#phone-copy").onclick = () => navigator.clipboard.writeText(st.url).then(() => toast("Link copied (it has your key, keep it private)"));
   }
 }
+let phoneState = null, phoneTimer = null;
 async function phoneDo(path) {
   $("#phone-err").textContent = "";
   try { renderPhone(await api(path, path === "/api/phone" ? undefined : {})); } catch (err) { $("#phone-err").textContent = err.message; }
 }
-$("#phone-open").addEventListener("click", () => { $("#phone").showModal(); phoneDo("/api/phone"); });
+$("#phone-open").addEventListener("click", () => {
+  $("#phone").showModal();
+  phoneDo("/api/phone");
+  clearInterval(phoneTimer);  // while it's getting ready, check again every few seconds
+  phoneTimer = setInterval(() => { if (!$("#phone").open) return clearInterval(phoneTimer); if (phoneState && phoneState.cloud_on && !phoneState.cloud_url) phoneDo("/api/phone"); }, 4000);
+});
 $("#phone-close").addEventListener("click", () => $("#phone").close());
+$("#pc-copy").addEventListener("click", () => phoneState && navigator.clipboard.writeText(phoneState.cloud_url).then(() => toast("Link copied (it has your key, keep it private)")));
+$("#pc-reset").addEventListener("click", () => { if (confirm("Log out every phone? You'll need to scan the new QR code again.")) phoneDo("/api/phone/cloud-reset"); });
 $("#phone-on").addEventListener("click", () => phoneDo("/api/phone/on"));
 $("#phone-offbtn").addEventListener("click", () => phoneDo("/api/phone/off"));
 $("#phone-reset").addEventListener("click", () => { if (confirm("Log out every phone? You'll need to scan the new QR code again.")) phoneDo("/api/phone/reset"); });

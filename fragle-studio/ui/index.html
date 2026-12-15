@@ -9,7 +9,7 @@
 <meta name="theme-color" content="#0d0d0c">
 <title>Fragle Studio</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23141413'/%3E%3Crect x='7' y='8' width='18' height='4' rx='2' fill='%23f2a65a'/%3E%3Crect x='7' y='14' width='13' height='4' rx='2' fill='%23e86a8e'/%3E%3Crect x='7' y='20' width='8' height='4' rx='2' fill='%237fb7a4'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="/ui/app.css?v=11">
+<link rel="stylesheet" href="/ui/app.css?v=12">
 </head>
 <body>
 <div class="shell">
@@ -221,23 +221,32 @@
 <dialog id="phone" aria-labelledby="phone-title">
   <div class="ig-wrap">
     <div class="d-head"><h2 id="phone-title">Open on phone</h2><button class="x" id="phone-close" aria-label="Close">×</button></div>
-    <div id="phone-off">
-      <p class="muted">Use the dashboard on your phone: check the calendar, move posts, edit captions, watch the videos. Your phone has to be on the same Wi-Fi as this PC, and the app has to be open here.</p>
-      <button class="primary" id="phone-on">Turn on</button>
+    <div id="pc-ready" hidden>
+      <p class="muted">Scan this with your phone's camera. It works anywhere, even when this PC is off: see the schedule, move or remove posts, edit captions, post now, and check your stats.</p>
+      <div class="qr" id="pc-qr"></div>
+      <p class="muted small">Then tap Share → <b>Add to Home Screen</b> to open it like an app. Don't share this QR code: it's your key.</p>
+      <div class="row"><button class="btn" id="pc-copy">Copy link</button><button class="btn" id="pc-reset">Log out all phones</button></div>
     </div>
-    <div id="phone-onbox" hidden>
-      <p class="muted">Scan this with your phone's camera:</p>
-      <div class="qr" id="phone-qr"></div>
-      <p class="phone-url"><span id="phone-url"></span> <button class="link" id="phone-copy">Copy</button></p>
-      <p class="muted small">If Windows asks whether to allow Fragle Studio on the network, click <b>Allow</b>. Then add the page to your home screen to open it like an app.</p>
-      <div class="row"><button class="btn" id="phone-reset">Log out all phones</button><button class="danger" id="phone-offbtn">Turn off</button></div>
-    </div>
+    <p class="muted" id="pc-wait" hidden></p>
+    <details class="lan" id="lan">
+      <summary>Full dashboard on home Wi-Fi</summary>
+      <div id="phone-off">
+        <p class="muted small">The complete app (creating videos, the calendar, the library) on your phone. Only works on the same Wi-Fi while the app is open on this PC.</p>
+        <button class="btn" id="phone-on">Turn on</button>
+      </div>
+      <div id="phone-onbox" hidden>
+        <div class="qr" id="phone-qr"></div>
+        <p class="phone-url"><span id="phone-url"></span> <button class="link" id="phone-copy">Copy</button></p>
+        <p class="muted small">If Windows asks whether to allow Fragle Studio on the network, click <b>Allow</b>.</p>
+        <div class="row"><button class="btn" id="phone-reset">Log out all phones</button><button class="danger" id="phone-offbtn">Turn off</button></div>
+      </div>
+    </details>
     <p class="su-err" id="phone-err" aria-live="polite"></p>
   </div>
 </dialog>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <script src="/ui/qrcode.js"></script>
-<script src="/ui/app.js?v=11"></script>
+<script src="/ui/app.js?v=12"></script>
 </body>
 </html>

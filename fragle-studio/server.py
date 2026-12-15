@@ -302,7 +302,36 @@ def cloud_sync():
         update_reel(vid, post_error=err, scheduled_at=None)
     def progress(msg):
         cloud_info["progress"] = msg
+
+    def phone_edit(vid, e):  # a change made on the phone page
+        if not os.path.isdir(os.path.join(LIB, vid)):
+            return
+        with open(os.path.join(LIB, vid, "reel.json"), encoding="utf-8") as f:
+            if json.load(f).get("posted"):
+                return
+        ch = {}
+        if "at" in e:
+            ch["scheduled_at"] = e["at"]
+            ch["post_error"] = None
+        if "caption" in e:
+            ch["caption"] = e["caption"]
+        if ch:
+            update_reel(vid, **ch)
     try:
+        if time.time() - cloud_info.get("deploy_try", 0) > 3600:  # a newer Worker came with an app update? (retry hourly)
+            cloud_info["deploy_try"] = time.time()
+            try:
+                progress("Updating the cloud poster")
+                cloud.redeploy_if_needed()
+                cloud_info["deploy_error"] = None
+            except Exception as e:
+                cloud_info["deploy_error"] = str(e)
+        try:
+            cloud.ensure_phone_key()
+        except Exception:
+            pass
+        progress("Checking for changes from your phone")
+        cloud.pull_edits(phone_edit)
         cloud_info["status"] = cloud.sync(list_videos(), LIB, posted, failed, progress)
         cloud_info.update(last_sync=time.time(), error=None)
     finally:
@@ -438,7 +467,7 @@ def phone_stop():
 def phone_public():
     cfg, ip = phone_cfg(), lan_ip()
     on = bool(cfg.get("on")) and phone["srv"] is not None
-    return {"on": on, "ip": ip, "port": PHONE_PORT, "error": phone["error"] if cfg.get("on") else None,
+    return {"cloud_on": cloud.enabled(), "cloud_url": cloud.phone_url(), "cloud_error": cloud_info.get("deploy_error"), "on": on, "ip": ip, "port": PHONE_PORT, "error": phone["error"] if cfg.get("on") else None,
             "url": f"http://{ip}:{PHONE_PORT}/?k={cfg['token']}" if on and ip else None}
 
 
@@ -581,6 +610,12 @@ class Handler(SimpleHTTPRequestHandler):
         path = urlparse(self.path).path
         if self.is_phone() and (path in ("/api/quit", "/api/update") or path.startswith("/api/phone") or path.endswith("/reveal-folder")):
             return self.send_json({"error": "Do this on the PC."}, 403)
+        if path == "/api/phone/cloud-reset":
+            try:
+                cloud.reset_phone_key()
+            except Exception as e:
+                return self.send_json({"error": str(e)}, 400)
+            return self.send_json(phone_public())
         if path in ("/api/phone/on", "/api/phone/off", "/api/phone/reset"):
             cfg = phone_cfg()
             if path == "/api/phone/off":

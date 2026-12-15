@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0d0d0c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Fragle">
+<meta name="robots" content="noindex">
+<link rel="manifest" href="/m/manifest.json">
+<link rel="icon" href="/m/icon.svg">
+<link rel="apple-touch-icon" href="/m/icon.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Serif&family=Geist:wght@400;500;600&display=swap">
+<title>Fragle Studio</title>
+<style>
+:root{--bg:#0d0d0c;--panel:#161615;--panel2:#1d1d1b;--line:#2a2a27;--text:#ecebe6;--muted:#9a9990;--faint:#64635c;--accent:#f2a65a;--mint:#7fb7a4;--danger:#ef6b6b;--blue:#338ced}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--text);font:15px/1.4 Geist,system-ui,-apple-system,sans-serif}
+button,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+.serif{font-family:"Instrument Serif",Georgia,serif;font-weight:400}
+header{position:sticky;top:0;z-index:5;background:rgba(13,13,12,.92);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);padding:calc(env(safe-area-inset-top) + 12px) 16px 10px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px}
+.logo{display:grid;gap:2px;width:18px}.logo i{display:block;height:4px;border-radius:2px}
+header h1{margin:0;font-size:26px;line-height:1}
+.sync{margin-left:auto;display:flex;align-items:center;gap:7px;font-size:12px;color:var(--muted)}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--faint)}.dot.ok{background:var(--mint);box-shadow:0 0 0 3px #7fb7a433}.dot.bad{background:var(--danger)}
+.icon-btn{border:1px solid var(--line);background:transparent;border-radius:9px;width:34px;height:34px;display:grid;place-items:center}
+.icon-btn svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+main{padding:14px 16px calc(env(safe-area-inset-bottom) + 90px);max-width:640px;margin:0 auto}
+nav.tabs{position:fixed;left:0;right:0;bottom:0;z-index:5;display:flex;background:rgba(13,13,12,.94);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border-top:1px solid var(--line);padding:6px 10px calc(env(safe-area-inset-bottom) + 6px)}
+nav.tabs button{flex:1;border:0;background:transparent;color:var(--faint);display:flex;flex-direction:column;align-items:center;gap:3px;font-size:11px;font-weight:500;padding:6px 0;border-radius:10px}
+nav.tabs button svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+nav.tabs button[aria-selected=true]{color:var(--text)}
+h2{margin:6px 0 2px;font-size:38px;line-height:1}
+.muted{color:var(--muted)}.small{font-size:12px}
+.day{margin:22px 0 8px;font-size:12px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.item{display:flex;gap:12px;align-items:center;width:100%;text-align:left;border:1px solid var(--line);background:var(--panel);border-radius:14px;padding:10px;margin-bottom:8px}
+.item img,.item .ph{width:48px;height:64px;border-radius:8px;object-fit:cover;background:var(--panel2);flex:none}
+.item .t{font-size:20px;font-weight:600;font-variant-numeric:tabular-nums;line-height:1}
+.item .h{margin-top:4px;color:var(--muted);font-size:13px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.item .mid{min-width:0;flex:1}
+.chip{flex:none;font-size:11px;font-weight:600;padding:4px 8px;border-radius:999px;background:var(--panel2);color:var(--muted)}
+.chip.processing{background:#338ced22;color:#7db6f5}.chip.posted{background:#7fb7a422;color:var(--mint)}.chip.failed{background:#ef6b6b22;color:var(--danger)}
+.empty{border:1px dashed var(--line);border-radius:14px;padding:22px;text-align:center;color:var(--muted);margin-top:14px}
+.note{font-size:12px;color:var(--faint);margin:14px 2px 0}
+.kpis{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:14px}
+.kpi{border:1px solid var(--line);background:var(--panel);border-radius:14px;padding:12px 14px}
+.kpi dt{font-size:12px;color:var(--muted)}.kpi dd{margin:4px 0 0;font-size:34px;font-family:"Instrument Serif",Georgia,serif;line-height:1}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:10px}
+.tile{position:relative;display:block;aspect-ratio:9/16;border-radius:10px;overflow:hidden;background:var(--panel2);color:#fff;text-decoration:none}
+.tile img{width:100%;height:100%;object-fit:cover;display:block}
+.tile span{position:absolute;left:0;right:0;bottom:0;padding:18px 7px 6px;font-size:12px;font-weight:600;background:linear-gradient(transparent,#000c);display:flex;gap:8px}
+.err{color:var(--danger);font-size:13px;margin:10px 0 0}
+.lock{min-height:70vh;display:grid;place-items:center;text-align:center;padding:24px}
+dialog{border:0;padding:0;margin:auto 0 0;width:100%;max-width:100%;max-height:92vh;background:var(--panel);color:var(--text);border-radius:20px 20px 0 0;overflow:auto}
+dialog::backdrop{background:#000b}
+.sheet{padding:14px 16px calc(env(safe-area-inset-bottom) + 18px);display:flex;flex-direction:column;gap:12px}
+.grab{width:40px;height:5px;border-radius:3px;background:var(--line);align-self:center}
+.sheet video{width:100%;max-height:52vh;background:#000;border-radius:12px}
+.sheet h3{margin:0;font-size:28px;line-height:1.05}
+.notes{display:flex;flex-wrap:wrap;gap:6px}.notes span{font-size:12px;font-weight:600;padding:5px 9px;border-radius:999px;background:var(--panel2)}
+label.lbl{font-size:12px;font-weight:600;color:var(--muted);margin-bottom:-6px}
+input[type=datetime-local],textarea{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:16px}
+textarea{min-height:130px;resize:vertical}
+.row{display:flex;gap:8px}.row>*{flex:1}
+.btn{height:44px;border-radius:11px;border:1px solid var(--line);background:var(--panel2);font-weight:600;font-size:15px}
+.btn.primary{background:var(--text);color:var(--bg);border-color:var(--text)}
+.btn.ig{border:0;color:#fff;background:linear-gradient(90deg,#f58529,#dd2a7b 55%,#8134af)}
+.btn.link{background:transparent;border:0;color:var(--danger);height:36px}
+.ans{align-self:flex-start;background:transparent;border:1px dashed var(--line);border-radius:999px;padding:6px 12px;font-size:13px;color:var(--muted)}
+.toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 84px);transform:translate(-50%,10px);opacity:0;pointer-events:none;background:var(--text);color:var(--bg);padding:10px 16px;border-radius:10px;font-weight:600;font-size:14px;transition:.2s;z-index:50;max-width:calc(100vw - 32px)}
+.toast.on{opacity:1;transform:translate(-50%,0)}
+</style>
+</head>
+<body>
+<header>
+  <span class="logo" aria-hidden="true"><i style="background:#f2a65a;width:18px"></i><i style="background:#e86a8e;width:13px"></i><i style="background:#7fb7a4;width:8px"></i></span>
+  <h1 class="serif">Fragle</h1>
+  <div class="sync"><span class="dot" id="dot"></span><span id="sync">…</span></div>
+  <button class="icon-btn" id="refresh" aria-label="Refresh"><svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 4v5h-5"/></svg></button>
+</header>
+<main id="main"></main>
+<nav class="tabs" id="tabs" hidden>
+  <button data-tab="schedule" aria-selected="true"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Schedule</button>
+  <button data-tab="stats" aria-selected="false"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Stats</button>
+</nav>
+<dialog id="sheet"><div class="sheet" id="sheet-body"></div></dialog>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script>
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+let KEY = "", data = null, tab = "schedule", busy = false;
+try { KEY = localStorage.getItem("fk") || ""; } catch (e) {}
+const hk = new URLSearchParams(location.hash.slice(1)).get("k");
+if (hk) { KEY = hk; try { localStorage.setItem("fk", hk); } catch (e) {} history.replaceState(null, "", "/m"); }
+
+function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove("on"), 2600); }
+async function api(path, body) {
+  const r = await fetch(path, { method: body ? "POST" : "GET", cache: "no-store", headers: { "x-fragle-key": KEY, ...(body ? { "content-type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  const d = await r.json().catch(() => ({}));
+  if (r.status === 401) throw Object.assign(new Error("locked"), { locked: true });
+  if (!r.ok) throw new Error(d.error || `Something went wrong (${r.status})`);
+  return d;
+}
+const media = (kind, id) => `/api/m/${kind}/${encodeURIComponent(id)}?k=${encodeURIComponent(KEY)}`;
+const fmtTime = (s) => new Date(s * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+function dayLabel(s) {
+  const d = new Date(s * 1000), t = new Date(); t.setHours(0, 0, 0, 0);
+  const diff = Math.round((new Date(d).setHours(0, 0, 0, 0) - t) / 864e5);
+  if (diff === 0) return "Today"; if (diff === 1) return "Tomorrow"; if (diff === -1) return "Yesterday";
+  return d.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
+}
+function ago(s) { const m = Math.round((Date.now() / 1000 - s) / 60); return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`; }
+const fmtN = (n) => n == null ? "—" : n >= 10000 ? (n / 1000).toFixed(n >= 1e5 ? 0 : 1) + "k" : n.toLocaleString();
+function localInput(s) { const d = new Date(s * 1000); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); }
+
+async function load(quiet) {
+  if (busy) return; busy = true;
+  try { data = await api("/api/m/data"); render(); }
+  catch (e) {
+    if (e.locked) return renderLocked();
+    if (!quiet) toast(e.message);
+    $("#dot").className = "dot bad"; $("#sync").textContent = "Offline";
+  } finally { busy = false; }
+}
+function renderLocked() {
+  $("#tabs").hidden = true; $("#sync").textContent = "";
+  $("#main").innerHTML = `<div class="lock"><div><h2 class="serif">Locked</h2><p class="muted">Open Fragle Studio on your PC, click <b>Open on phone</b> in the side menu and scan the QR code.</p></div></div>`;
+}
+function render() {
+  $("#tabs").hidden = false;
+  const lr = data.last_run, fresh = lr && Date.now() / 1000 - lr < 900;
+  $("#dot").className = "dot " + (fresh ? "ok" : "bad");
+  $("#sync").textContent = lr ? `Poster checked ${ago(lr)}` : "Poster hasn't run yet";
+  document.querySelectorAll("#tabs button").forEach((b) => b.setAttribute("aria-selected", b.dataset.tab === tab));
+  tab === "stats" ? renderStats() : renderSchedule();
+}
+function renderSchedule() {
+  const up = data.items.filter((i) => i.status !== "posted");
+  const done = data.items.filter((i) => i.status === "posted");
+  let html = `<h2 class="serif">Schedule</h2><p class="muted small">${up.length} coming up · posts even when your PC is off</p>`;
+  if (!up.length) html += `<div class="empty">Nothing scheduled in the cloud.<br>Schedule videos in Fragle Studio on your PC.</div>`;
+  let last = "";
+  for (const i of up) {
+    const d = dayLabel(i.at);
+    if (d !== last) { html += `<div class="day">${esc(d)}</div>`; last = d; }
+    html += row(i);
+  }
+  if (done.length) { html += `<div class="day">Posted recently</div>`; for (const i of done.slice(-6).reverse()) html += row(i); }
+  html += `<p class="note">Changes you make here post on time from the cloud, and reach the app on your PC the next time it's open.</p>`;
+  $("#main").innerHTML = html;
+  document.querySelectorAll(".item").forEach((b) => b.addEventListener("click", () => openItem(b.dataset.id)));
+}
+function row(i) {
+  const label = { scheduled: "Scheduled", processing: "Posting…", posted: "Posted", failed: "Failed" }[i.status] || i.status;
+  return `<button class="item" data-id="${esc(i.id)}"><img src="${media("poster", i.id)}" alt="" loading="lazy" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'ph'}))">
+    <span class="mid"><div class="t">${fmtTime(i.at)}</div><div class="h">${esc(i.hook || i.caption.split("\n")[0])}</div></span>
+    <span class="chip ${i.status}">${label}</span></button>`;
+}
+function renderStats() {
+  const a = data.account, m = data.media || [];
+  const avg = (k) => m.length ? Math.round(m.slice(0, 10).reduce((s, x) => s + x[k], 0) / Math.min(10, m.length)) : null;
+  let html = `<h2 class="serif">Stats</h2><p class="muted small">${a ? "@" + esc(a.username) : "Instagram"} · live from Instagram</p>`;
+  if (data.ig_error) html += `<p class="err">${esc(data.ig_error)}</p>`;
+  html += `<dl class="kpis"><div class="kpi"><dt>Followers</dt><dd>${fmtN(a && a.followers_count)}</dd></div><div class="kpi"><dt>Posts</dt><dd>${fmtN(a && a.media_count)}</dd></div>
+    <div class="kpi"><dt>Avg likes (last 10)</dt><dd>${fmtN(avg("likes"))}</dd></div><div class="kpi"><dt>Avg comments (last 10)</dt><dd>${fmtN(avg("comments"))}</dd></div></dl>`;
+  html += `<div class="day">Recent posts</div>`;
+  html += m.length ? `<div class="grid">${m.map((x) => `<a class="tile" href="${esc(x.link)}" target="_blank" rel="noopener">${x.thumb ? `<img src="${esc(x.thumb)}" alt="${esc(x.caption)}" loading="lazy">` : ""}<span>♥ ${fmtN(x.likes)}  💬 ${fmtN(x.comments)}</span></a>`).join("")}</div>` : `<div class="empty">No posts yet.</div>`;
+  $("#main").innerHTML = html;
+}
+function openItem(id) {
+  const i = data.items.find((x) => x.id === id); if (!i) return;
+  const locked = i.status === "posted" || i.status === "processing";
+  $("#sheet-body").innerHTML = `<span class="grab"></span>
+    <video src="${media("video", i.id)}" poster="${media("poster", i.id)}" controls playsinline preload="metadata"></video>
+    <h3 class="serif">${esc(i.hook || "Reel")}</h3>
+    ${i.notes.length ? `<div class="notes">${i.notes.map((n) => `<span>${esc(n)}</span>`).join("")}</div>` : ""}
+    ${i.answer ? `<button class="ans" id="s-ans">Show answer</button>` : ""}
+    ${i.status === "failed" ? `<p class="err">Instagram said: ${esc(i.error || "it failed")}</p>` : ""}
+    ${i.status === "posted" ? (i.permalink ? `<a class="btn ig" style="display:grid;place-items:center;text-decoration:none" href="${esc(i.permalink)}" target="_blank" rel="noopener">Open on Instagram</a>` : `<p class="muted">Posted.</p>`) : ""}
+    ${locked ? "" : `<label class="lbl" for="s-when">Post on</label><input type="datetime-local" id="s-when" value="${localInput(i.at)}">
+    <div class="row"><button class="btn primary" id="s-save">Save time</button><button class="btn ig" id="s-now">Post now</button></div>
+    <label class="lbl" for="s-cap">Caption</label><textarea id="s-cap">${esc(i.caption)}</textarea>
+    <button class="btn" id="s-capsave">Save caption</button>
+    <button class="btn link" id="s-remove">Remove from schedule</button>`}
+    <button class="btn" id="s-close">Close</button>`;
+  const dlg = $("#sheet"); dlg.showModal();
+  const edit = async (body, msg) => {
+    try { await api("/api/m/edit", { id, ...body }); toast(msg); dlg.close(); await load(); } catch (e) { toast(e.message); }
+  };
+  $("#s-close").onclick = () => dlg.close();
+  if ($("#s-ans")) $("#s-ans").onclick = (e) => { e.target.textContent = i.answer; };
+  if (locked) return;
+  $("#s-save").onclick = () => { const v = $("#s-when").value; if (!v) return; const at = Math.floor(new Date(v).getTime() / 1000); edit({ at }, `Moved to ${dayLabel(at)} ${fmtTime(at)}`); };
+  $("#s-now").onclick = () => { if (confirm("Post this Reel now? It goes out within about 5 minutes.")) edit({ at: Math.floor(Date.now() / 1000) }, "It'll post within about 5 minutes"); };
+  $("#s-capsave").onclick = () => edit({ caption: $("#s-cap").value }, "Caption saved");
+  $("#s-remove").onclick = () => { if (confirm("Take this video off the schedule?")) edit({ at: null }, "Removed from the schedule"); };
+}
+$("#sheet").addEventListener("close", () => { const v = $("#sheet video"); if (v) v.pause(); });
+$("#sheet").addEventListener("click", (e) => { if (e.target === $("#sheet")) $("#sheet").close(); });
+document.querySelectorAll("#tabs button").forEach((b) => b.addEventListener("click", () => { tab = b.dataset.tab; window.scrollTo(0, 0); render(); }));
+$("#refresh").addEventListener("click", () => load());
+document.addEventListener("visibilitychange", () => { if (!document.hidden) load(true); });
+setInterval(() => { if (!document.hidden && !$("#sheet").open) load(true); }, 60000);
+if (KEY) load(); else renderLocked();
+</script>
+</body>
+</html>

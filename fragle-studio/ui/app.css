@@ -364,12 +364,16 @@ textarea { width: 100%; resize: vertical; background: var(--bg); border: 1px sol
 
 .ig-btn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; flex: none; }
 #phone { width: min(420px, calc(100vw - 32px)); }
-#phone-off, #phone-onbox { display: flex; flex-direction: column; gap: 10px; }
-#phone-off[hidden], #phone-onbox[hidden] { display: none; }
+#pc-ready, #phone-off, #phone-onbox { display: flex; flex-direction: column; gap: 10px; }
+#pc-ready[hidden], #phone-off[hidden], #phone-onbox[hidden] { display: none; }
 .qr { background: #fff; border-radius: 12px; padding: 10px; width: 240px; align-self: center; }
 .qr svg { display: block; width: 100%; height: auto; }
 .phone-url { margin: 0; text-align: center; font-size: 13px; color: var(--muted); word-break: break-all; }
 .small { font-size: 12px; margin: 0; }
+.lan { border-top: 1px solid var(--line); padding-top: 10px; margin-top: 4px; }
+.lan summary { cursor: pointer; font-size: 13px; color: var(--muted); font-weight: 500; }
+.lan[open] summary { margin-bottom: 10px; }
+#pc-wait[hidden] { display: none; }
 body.remote #phone-open, body.remote #quit, body.remote #upd, body.remote #d-folder { display: none !important; }
 
 /* ===== responsive ===== */
