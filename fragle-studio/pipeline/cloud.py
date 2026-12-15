@@ -168,18 +168,21 @@ def _fingerprint(path):
     return f"{st.st_size}-{int(st.st_mtime)}"
 
 
-def sync(videos, lib, on_posted, on_failed):
+def sync(videos, lib, on_posted, on_failed, progress=lambda msg: None):
     """videos: the app's list. Uploads what's scheduled, sends the plan, applies results. Returns a status dict."""
     c = load()
     uploaded = c.setdefault("uploaded", {})
     plan = {}
-    for v in videos:
-        if v["posted"] or not v["scheduled_at"]:
-            continue
+    todo = [v for v in videos if not v["posted"] and v["scheduled_at"]]
+    need = [v for v in todo if (uploaded.get(v["id"]) or {}).get("fp") != _fingerprint(os.path.join(lib, v["id"], "video.mp4"))]
+    done_n = 0
+    for v in todo:
         path = os.path.join(lib, v["id"], "video.mp4")
         fp = _fingerprint(path)
         u = uploaded.get(v["id"])
         if not u or u.get("fp") != fp:
+            done_n += 1
+            progress(f"Uploading video {done_n} of {len(need)}")
             with open(path, "rb") as f:
                 call("PUT", f"/api/video/{v['id']}", raw=f.read(), timeout=300)
             u = uploaded[v["id"]] = {"fp": fp, "vk": secrets.token_hex(12)}
@@ -187,6 +190,7 @@ def sync(videos, lib, on_posted, on_failed):
         with open(os.path.join(lib, v["id"], "reel.json"), encoding="utf-8") as f:
             caption = json.load(f).get("caption", "")
         plan[v["id"]] = {"at": int(v["scheduled_at"]), "caption": caption, "vk": u["vk"]}
+    progress("Sending the schedule")
     h = hashlib.sha1(json.dumps(plan, sort_keys=True).encode()).hexdigest()
     if h != c.get("plan_hash"):
         call("POST", "/api/plan", {"items": plan})

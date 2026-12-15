@@ -385,8 +385,11 @@ function renderCloud() {
     box.innerHTML = `<div class="row-c"><span class="bars busy" aria-hidden="true"><i></i><i></i><i></i></span><b>${esc(su.step || "Setting up")}…</b></div><p>Takes about a minute. If a Cloudflare page opens, log in and press <b style="display:inline">Allow</b>.</p>`;
   } else if (c.on) {
     const n = (c.uploaded || []).length;
-    box.innerHTML = `<b>☁ Cloud posting is on</b><p>Posts go out even when this PC is off. ${n} scheduled video${n === 1 ? " is" : "s are"} in the cloud.</p>
+    const waiting = scheduled().filter((v) => !(c.uploaded || []).includes(v.id)).length;
+    box.innerHTML = `<b>☁ Cloud posting is on</b><p>Posts go out even when this PC is off. ${n} scheduled video${n === 1 ? " is" : "s are"} in the cloud${waiting && !c.progress ? `, ${waiting} still to upload` : ""}.</p>
+      ${c.progress ? `<div class="row-c"><span class="bars busy" aria-hidden="true"><i></i><i></i><i></i></span><p><b style="display:inline">${esc(c.progress)}…</b> Keep the app open until this finishes.</p></div>` : ""}
       <p class="small">Synced ${esc(ago(c.last_sync))} · poster checked ${esc(ago(c.last_run))}</p>
+      ${!c.progress ? `<button class="btn sm" id="cloud-sync" style="align-self:flex-start">Sync now</button>` : ""}
       ${c.error ? `<p class="su-err">${esc(c.error)}</p>` : ""}<button class="link" id="cloud-off" style="align-self:flex-start;padding:0">Turn off</button>`;
   } else {
     box.innerHTML = `<b>☁ Post with your PC off</b><p>Put the poster on your free Cloudflare account. You log in once; after that it just runs.</p>
@@ -400,6 +403,11 @@ document.addEventListener("click", async (e) => {
     e.target.disabled = true;
     try { await api("/api/cloud/setup", {}); toast("Setting up cloud posting…"); } catch (err) { toast(err.message); }
     refresh(true);
+  } else if (e.target.id === "cloud-sync") {
+    e.target.disabled = true;
+    await api("/api/cloud/sync", {}).catch((err) => toast(err.message));
+    toast("Syncing with the cloud…");
+    setTimeout(() => refresh(true), 1500);
   } else if (e.target.id === "cloud-off") {
     if (!confirm("Turn off cloud posting? Posts will only go out while this PC is on and the app is open.")) return;
     await api("/api/cloud/off", {}).catch((err) => toast(err.message));
@@ -861,7 +869,7 @@ async function refresh(force) {
   }
 }
 function loop() {
-  const busy = ((state.cloud || {}).setup || {}).running || state.jobs.some((j) => ["queued", "writing", "rendering"].includes(j.status)) || (state.setup || {}).running || Object.keys(state.posting || {}).length;
+  const busy = ((state.cloud || {}).setup || {}).running || (state.cloud || {}).progress || state.jobs.some((j) => ["queued", "writing", "rendering"].includes(j.status)) || (state.setup || {}).running || Object.keys(state.posting || {}).length;
   setTimeout(() => refresh().then(loop), busy ? 1500 : 5000);
 }
 setInterval(() => {

@@ -287,7 +287,7 @@ def publish(vid):
             return False
 
 
-cloud_info = {"last_sync": None, "error": None, "status": {}}
+cloud_info = {"last_sync": None, "error": None, "status": {}, "progress": None}
 
 
 def cloud_sync():
@@ -300,8 +300,13 @@ def cloud_sync():
 
     def failed(vid, err):
         update_reel(vid, post_error=err, scheduled_at=None)
-    cloud_info["status"] = cloud.sync(list_videos(), LIB, posted, failed)
-    cloud_info.update(last_sync=time.time(), error=None)
+    def progress(msg):
+        cloud_info["progress"] = msg
+    try:
+        cloud_info["status"] = cloud.sync(list_videos(), LIB, posted, failed, progress)
+        cloud_info.update(last_sync=time.time(), error=None)
+    finally:
+        cloud_info["progress"] = None
 
 
 def scheduler():
@@ -423,7 +428,7 @@ class Handler(SimpleHTTPRequestHandler):
                                    "ig": ig_public(), "posting": posting, "now": time.time(),
                                    "version": updater.current(), "update": updater.state,
                                    "cloud": {"on": cloud.enabled(), "url": cloud.load().get("url"), "setup": cloud.state,
-                                             "last_sync": cloud_info["last_sync"], "error": cloud_info["error"],
+                                             "last_sync": cloud_info["last_sync"], "error": cloud_info["error"], "progress": cloud_info["progress"],
                                              "uploaded": cloud_info["status"].get("uploaded", []),
                                              "last_run": cloud_info["status"].get("last_run")}})
         top = path.strip("/").split("/")[0]
@@ -489,6 +494,9 @@ class Handler(SimpleHTTPRequestHandler):
                     return self.send_json({"error": "Connect Instagram first."}, 400)
                 if not cloud.state["running"]:
                     threading.Thread(target=cloud.setup, args=(ig,), daemon=True).start()
+                return self.send_json({"ok": True})
+            if path == "/api/cloud/sync":
+                cloud_info["dirty"] = True
                 return self.send_json({"ok": True})
             if path == "/api/cloud/off":
                 cloud.turn_off()
@@ -572,7 +580,7 @@ def busy():
     with lock:
         running = any(j["status"] in ("queued", "writing", "rendering") for j in jobs)
     soon = any(v["scheduled_at"] and not v["posted"] and abs(v["scheduled_at"] - time.time()) < 180 for v in list_videos())
-    return running or bool(posting) or installer.state.get("running") or soon
+    return running or bool(posting) or installer.state.get("running") or soon or bool(cloud_info.get("progress")) or cloud.state["running"]
 
 
 def restart():
