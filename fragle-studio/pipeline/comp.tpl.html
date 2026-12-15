@@ -17,6 +17,11 @@ html,body{margin:0;background:#000;overflow:hidden}
 .notes i{display:block;font:600 46px/1 Geist,sans-serif;font-style:normal;padding:22px 32px;border-radius:0 24px 24px 0;white-space:nowrap}
 .q{position:absolute;left:80px;right:80px;top:300px;text-align:center;font:400 120px/1 "Instrument Serif",serif}
 .bubble{position:absolute;left:0;right:0;top:1456px;display:flex;justify-content:center}.bubble .pl{display:flex;align-items:center;gap:20px;background:#f1f0ec;color:#111;border-radius:999px;padding:24px 40px;font:600 40px/1 Geist,sans-serif;white-space:nowrap;box-shadow:0 20px 50px -18px rgba(0,0,0,.9)}.bubble svg{width:44px;height:44px;flex:none}
+.pop{position:absolute;left:50%;top:640px;width:640px;margin-left:-320px;padding:28px 28px 0;background:#f4f1ea;border-radius:14px;box-shadow:0 60px 140px -30px rgba(0,0,0,.95);opacity:0}
+.pop .ph{position:relative;height:680px;border-radius:6px;overflow:hidden;display:grid;place-items:center}
+.pop .ph img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.pop .em{white-space:nowrap;font:220px/1 "Segoe UI Emoji","Apple Color Emoji","Noto Color Emoji",sans-serif;filter:drop-shadow(0 20px 30px rgba(0,0,0,.45))}
+.pop .lb{font:400 74px/1 "Instrument Serif",serif;color:#161616;text-align:center;padding:26px 0 34px}
 .end{position:absolute;inset:0;display:grid;place-items:center;background:#000}
 .end .in{display:grid;justify-items:center;gap:40px}
 .mark{font:400 250px/.9 "Instrument Serif",serif;letter-spacing:-.015em}
@@ -29,6 +34,7 @@ html,body{margin:0;background:#000;overflow:hidden}
  <div class="glow" id="glow"></div>
  <div class="hook" id="hook" style="font-size:__HFS__px">__HOOK__</div>
  <div class="q" id="q">Can you guess it?</div>
+ __POP__
  <div class="card" id="card"><img src="__IMG__" alt=""><b>?</b></div>
  <div class="notes">__NOTES__</div>
  <div class="end" id="end"><div class="in">
@@ -46,9 +52,12 @@ function rise(el,t,at,d=.4,dy=40,bl=12){const p=ease(pr(t,at,at+d));el.style.opa
 function renderAt(t){
  // hook: slams in big in the middle, then moves up and shrinks when the notes start
 const h2=document.getElementById('h2');if(h2)h2.style.opacity=ease(pr(t,T.hook2-.05,T.hook2+.25));
- const h=$('hook'),slam=ease(pr(t,T.hook-.1,T.hook+.35)),up=ease(pr(t,T.n1-.3,T.n1+.25));
+ const UP=T.pop?T.pop-.15:T.n1-.3,h=$('hook'),slam=ease(pr(t,T.hook-.1,T.hook+.35)),up=ease(pr(t,UP,UP+.55));
  h.style.opacity=slam*(1-pr(t,T.q-.25,T.q));const sc=Math.min(.62,220/h.offsetHeight);h.style.top=(lerp(890,300+.5*sc*h.offsetHeight,up)-h.offsetHeight/2)+'px';
  h.style.transform=`scale(${lerp(1.35,1,slam)*lerp(1,sc,up)})`;h.style.filter=slam<1?`blur(${(1-slam)*14}px)`:'none';
+ // picture flies in after the hook (spins in from the right, lands tilted), then flies out as the notes start
+ const P=$('pop');if(P&&T.pop){const a=pr(t,T.pop,T.pop+.5),k=a<1?1-Math.pow(1-a,3)*Math.cos(a*7):1,o=ease(pr(t,T.n1-.45,T.n1-.05));
+  P.style.opacity=(a>0?1:0)*(1-o);P.style.transform=`translate(${lerp(900,0,k)-o*1100}px,${lerp(260,0,k)+Math.sin(t*2.4)*8-o*120}px) rotate(${lerp(38,-5,k)-o*25}deg) scale(${lerp(.7,1,k)*(1+.025*pr(t,T.pop+.5,T.n1))})`;}
  // bottle card: rises with the first note, slow push in, gentle breathe in the long pause
  const c=$('card'),cin=ease(pr(t,T.n1-.2,T.n1+.55));c.style.opacity=cin;
  c.style.transform=`translateY(${(1-cin)*80}px) scale(${lerp(.9,1,cin)+.05*pr(t,T.n1+.55,T.play)})`;

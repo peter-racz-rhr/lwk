@@ -103,7 +103,8 @@ def question():
     return q * (1 - m) + up * m
 
 
-def make_voice(say, out_wav):
+def make_voice(say, out_wav, pop=0):
+    """pop: extra seconds of silence after the hook, for a picture flying in (T["pop"] = when it lands)."""
     parts, T = [], {}
 
     def add(key, audio, gap):
@@ -114,7 +115,10 @@ def make_voice(say, out_wav):
     parts.append(Z(.25))
     hooks = say["hook"]
     for i, h in enumerate(hooks):
-        add("hook" if i == 0 else "hook2", seg(h, .88 if i == 0 else .95), .35 if i < len(hooks) - 1 else .6)
+        last = i == len(hooks) - 1
+        add("hook" if i == 0 else "hook2", seg(h, .88 if i == 0 else .95), .35 if not last else .6 + pop)
+        if last and pop:
+            T["pop"] = round((sum(len(p) for p in parts) - int(SR * (.6 + pop))) / SR + .1, 2)
     for i, n in enumerate(say["notes"]):
         add(f"n{i + 1}", note(n, i == 2), .5 if i < 2 else .9)
     add("q", question(), .35)
