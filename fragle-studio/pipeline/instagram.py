@@ -135,41 +135,5 @@ def publish_reel(video_path, caption, progress=lambda step: None):
     return media_id, link
 
 
-# ---------- auto-posting ----------
-SLOTS = {1: ["18:00"], 2: ["12:00", "19:00"], 3: ["10:00", "15:00", "20:00"]}
-
-
-def due_slot(cfg, now=None):
-    """Returns the slot key ("YYYY-MM-DD HH:MM") that should be posted now, or None."""
-    if not cfg.get("auto") or not cfg.get("token"):
-        return None
-    now = now or time.localtime()
-    today = time.strftime("%Y-%m-%d", now)
-    hm = time.strftime("%H:%M", now)
-    done = set(cfg.get("done_slots", []))
-    for slot in SLOTS.get(int(cfg.get("per_day", 1)), SLOTS[1]):
-        key = f"{today} {slot}"
-        # post when the time has come, but don't catch up on slots more than 3 hours late
-        if slot <= hm and key not in done and _minutes(hm) - _minutes(slot) <= 180:
-            return key
-    return None
-
-
-def next_slot(cfg, now=None):
-    now = now or time.time()
-    for day in range(0, 3):
-        t = time.localtime(now + day * 86400)
-        date = time.strftime("%Y-%m-%d", t)
-        for slot in SLOTS.get(int(cfg.get("per_day", 1)), SLOTS[1]):
-            key = f"{date} {slot}"
-            if key in set(cfg.get("done_slots", [])):
-                continue
-            if day == 0 and _minutes(slot) + 180 < _minutes(time.strftime("%H:%M", t)):
-                continue
-            return key
-    return None
-
-
-def _minutes(hm):
-    h, m = hm.split(":")
-    return int(h) * 60 + int(m)
+# ---------- schedule defaults ----------
+DEFAULT_TIMES = {1: ["18:00"], 2: ["12:00", "19:00"], 3: ["10:00", "15:00", "20:00"]}

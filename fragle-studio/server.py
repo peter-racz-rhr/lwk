@@ -59,9 +59,12 @@ def list_videos():
             "notes": [n for n in r.get("notes", []) if isinstance(n, list) and len(n) == 3],
             "posted": bool(r.get("posted")),
             "permalink": r.get("permalink"),
+            "scheduled_at": r.get("scheduled_at"),
+            "posted_at": r.get("posted_at"),
+            "post_error": r.get("post_error"),
             "created": r.get("created", 0),
             "video": f"/library/{name}/video.mp4",
-            "poster": f"/library/{name}/poster.jpg",
+            "poster": f"/library/{name}/poster.jpg?v={r.get('poster_v', 1)}",
         })
     out.sort(key=lambda v: v["id"])
     return out
@@ -194,16 +197,17 @@ def worker():
             run_job(job)
 
 
-# ---------- instagram ----------
+# ---------- instagram + schedule ----------
 posting = {}  # video id -> {"step": ..., "error": ...}
 post_lock = threading.Lock()
+GAP = 20 * 60  # overdue posts (app was closed) go out at least 20 minutes apart
 
 
 def ig_public():
     cfg = instagram.load()
-    return {"connected": bool(cfg.get("token")), "username": cfg.get("username"), "auto": bool(cfg.get("auto")),
-            "per_day": int(cfg.get("per_day", 1)), "next": instagram.next_slot(cfg) if cfg.get("auto") else None,
-            "last_error": cfg.get("last_error")}
+    per = int(cfg.get("per_day", 2))
+    return {"connected": bool(cfg.get("token")), "username": cfg.get("username"), "per_day": per,
+            "times": cfg.get("times") or instagram.DEFAULT_TIMES.get(per, ["18:00"]), "last_post_at": cfg.get("last_post_at")}
 
 
 def publish(vid):
@@ -214,48 +218,86 @@ def publish(vid):
             r = json.load(f)
         if r.get("posted"):
             posting.pop(vid, None)
-            return
+            return True
         posting[vid] = {"step": "Starting", "error": None}
         try:
             def progress(step):
                 posting[vid]["step"] = step
             media_id, link = instagram.publish_reel(os.path.join(LIB, vid, "video.mp4"), r.get("caption", ""), progress)
-            update_reel(vid, posted=True, media_id=media_id, permalink=link, posted_at=time.time())
+            update_reel(vid, posted=True, media_id=media_id, permalink=link, posted_at=time.time(), post_error=None)
+            cfg = instagram.load()
+            cfg["last_post_at"] = time.time()
+            instagram.save(cfg)
             posting.pop(vid, None)
             return True
         except Exception as e:
             traceback.print_exc()
-            posting[vid] = {"step": "Failed", "error": str(e)}
+            posting.pop(vid, None)
+            update_reel(vid, post_error=str(e), scheduled_at=None)  # failed posts leave the schedule; retry from the dashboard
             return False
 
 
-def next_unposted():
-    for v in list_videos():
-        if not v["posted"] and v["id"] not in posting:
-            return v["id"]
-    return None
-
-
-def autoposter():
+def scheduler():
+    """Posts each scheduled video when its time comes (while the app is open)."""
     while True:
         try:
             cfg = instagram.load()
-            slot = instagram.due_slot(cfg)
-            if slot:
-                vid = next_unposted()
-                cfg = instagram.load()
-                cfg["done_slots"] = (cfg.get("done_slots", []) + [slot])[-60:]
-                if vid:
-                    ok = publish(vid)
-                    cfg = instagram.load()
-                    cfg["done_slots"] = (cfg.get("done_slots", []) + [slot])[-60:]
-                    cfg["last_error"] = None if ok else (posting.get(vid) or {}).get("error")
-                else:
-                    cfg["last_error"] = "Nothing left to post. Generate more videos."
-                instagram.save(cfg)
+            if cfg.get("token"):
+                now = time.time()
+                due = sorted((v for v in list_videos() if not v["posted"] and v["scheduled_at"] and v["scheduled_at"] <= now
+                              and v["id"] not in posting), key=lambda v: v["scheduled_at"])
+                last = cfg.get("last_post_at") or 0
+                if due and (due[0]["scheduled_at"] > now - 120 or now - last >= GAP):
+                    publish(due[0]["id"])
         except Exception:
             traceback.print_exc()
-        time.sleep(30)
+        time.sleep(20)
+
+
+def parse_local(value):
+    """'2026-12-16T19:00' in this computer's time zone -> epoch seconds."""
+    return time.mktime(time.strptime(value[:16], "%Y-%m-%dT%H:%M"))
+
+
+def fill_schedule(times, days):
+    """Puts every ready (not posted, not scheduled) video into the next free time slots, in order."""
+    vids = [v for v in list_videos() if not v["posted"] and not v["scheduled_at"]]
+    taken = {int(v["scheduled_at"] // 60) for v in list_videos() if v["scheduled_at"] and not v["posted"]}
+    now = time.time()
+    placed = 0
+    day0 = time.localtime(now)
+    for d in range(days):
+        if placed >= len(vids):
+            break
+        for hm in sorted(times):
+            t = time.mktime((day0.tm_year, day0.tm_mon, day0.tm_mday + d, int(hm[:2]), int(hm[3:5]), 0, 0, 0, -1))
+            if t <= now + 300 or int(t // 60) in taken:
+                continue
+            if placed >= len(vids):
+                break
+            update_reel(vids[placed]["id"], scheduled_at=t, post_error=None)
+            taken.add(int(t // 60))
+            placed += 1
+    return placed
+
+
+def refresh_posters():
+    """Older videos got a plain black cover; re-cut a colourful one (notes + bottle on screen)."""
+    for v in list_videos():
+        rj = os.path.join(LIB, v["id"], "reel.json")
+        try:
+            with open(rj, encoding="utf-8") as f:
+                r = json.load(f)
+            if r.get("poster_v", 1) >= 2:
+                continue
+            T = r.get("T") or {}
+            at = (T["n3"] + T["q"]) / 2 if "n3" in T and "q" in T else 7.5
+            out = os.path.join(LIB, v["id"], "poster.jpg")
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{at:.2f}", "-i", os.path.join(LIB, v["id"], "video.mp4"),
+                            "-frames:v", "1", "-vf", "scale=540:-1", "-q:v", "3", out], check=True, capture_output=True)
+            update_reel(v["id"], poster_v=2)
+        except Exception:
+            traceback.print_exc()
 
 
 # ---------- http ----------
@@ -265,6 +307,11 @@ class Handler(SimpleHTTPRequestHandler):
 
     def log_message(self, *a):
         pass
+
+    def end_headers(self):
+        if self.path.startswith("/ui/"):  # always fetch the newest app page (no stale copies after an update)
+            self.send_header("Cache-Control", "no-cache")
+        super().end_headers()
 
     def send_json(self, obj, code=200):
         body = json.dumps(obj).encode()
@@ -293,7 +340,7 @@ class Handler(SimpleHTTPRequestHandler):
             with lock:
                 js = [dict(j) for j in jobs[-20:]]
             return self.send_json({"videos": list_videos(), "jobs": js, "checks": checks(), "setup": installer.state,
-                                   "ig": ig_public(), "posting": posting})
+                                   "ig": ig_public(), "posting": posting, "now": time.time()})
         top = path.strip("/").split("/")[0]
         if top not in ("ui", "library", "pipeline", "work"):
             return self.send_error(404)
@@ -326,20 +373,18 @@ class Handler(SimpleHTTPRequestHandler):
             if path == "/api/instagram/disconnect":
                 instagram.disconnect()
                 return self.send_json({"ok": True})
-            if path == "/api/instagram/settings":
+            if path == "/api/schedule/fill":
                 b = self.body()
+                times = [t for t in b.get("times", []) if re.fullmatch(r"\d\d:\d\d", str(t))][:6] or ["18:00"]
                 cfg = instagram.load()
-                if "auto" in b:
-                    cfg["auto"] = bool(b["auto"])
-                if "per_day" in b:
-                    cfg["per_day"] = max(1, min(3, int(b["per_day"])))
-                if cfg.get("auto"):  # don't fire a slot that passed before auto-post was switched on
-                    today = time.strftime("%Y-%m-%d")
-                    now = time.strftime("%H:%M")
-                    for slot in instagram.SLOTS[cfg.get("per_day", 1)]:
-                        if slot <= now:
-                            cfg.setdefault("done_slots", []).append(f"{today} {slot}")
+                cfg.update(times=times, per_day=len(times))
                 instagram.save(cfg)
+                n = fill_schedule(times, max(1, min(60, int(b.get("days", 14)))))
+                return self.send_json({"ok": True, "placed": n})
+            if path == "/api/schedule/clear":
+                for v in list_videos():
+                    if v["scheduled_at"] and not v["posted"]:
+                        update_reel(v["id"], scheduled_at=None)
                 return self.send_json({"ok": True})
             if path == "/api/quit":
                 self.send_json({"ok": True})
@@ -352,13 +397,23 @@ class Handler(SimpleHTTPRequestHandler):
                 posting[m.group(1)] = {"step": "Waiting", "error": None}
                 threading.Thread(target=publish, args=(m.group(1),), daemon=True).start()
                 return self.send_json({"ok": True})
+            m = re.fullmatch(r"/api/videos/([\w-]+)/schedule", path)
+            if m and os.path.isdir(os.path.join(LIB, m.group(1))):
+                at = self.body().get("at")
+                try:
+                    when = parse_local(at) if at else None
+                except ValueError:
+                    return self.send_json({"error": "That date doesn't look right."}, 400)
+                update_reel(m.group(1), scheduled_at=when, post_error=None)
+                return self.send_json({"ok": True})
             m = re.fullmatch(r"/api/videos/([\w-]+)/(posted|delete|reveal-folder)", path)
             if m:
                 vid, action = m.group(1), m.group(2)
                 if not os.path.isdir(os.path.join(LIB, vid)):
                     return self.send_json({"error": "not found"}, 404)
                 if action == "posted":
-                    update_reel(vid, posted=bool(self.body().get("posted")))
+                    p = bool(self.body().get("posted"))
+                    update_reel(vid, posted=p, posted_at=time.time() if p else None, scheduled_at=None)
                 elif action == "delete":
                     os.makedirs(TRASH, exist_ok=True)
                     shutil.move(os.path.join(LIB, vid), os.path.join(TRASH, f"{vid}-{int(time.time())}"))
@@ -399,7 +454,8 @@ def main():
         return
     installer.refresh_path()
     threading.Thread(target=worker, daemon=True).start()
-    threading.Thread(target=autoposter, daemon=True).start()
+    threading.Thread(target=scheduler, daemon=True).start()
+    threading.Thread(target=refresh_posters, daemon=True).start()
     threading.Thread(target=installer.make_shortcut, daemon=True).start()
     print(f"Fragle Studio is running at {url}  (close this window to stop it)")
     if "--no-browser" not in sys.argv:

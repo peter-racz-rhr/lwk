@@ -135,8 +135,10 @@ def build(reel, port, progress=lambda step, pct=None: None):
     progress("Encoding")
     thumb = round((T["hook"] + .6) * FPS)
     shutil.copy(os.path.join(frames, f"f{thumb:04d}.png"), os.path.join(frames, "f0000.png"))
-    poster_png = os.path.join(work, "poster.png")
-    shutil.copy(os.path.join(frames, f"f{thumb:04d}.png"), poster_png)
+    poster_png = os.path.join(work, "poster.png")  # app cover: notes + bottle on screen (more colourful than the hook)
+    cover = min(total - 1, round((T["n3"] + T["q"]) / 2 * FPS))
+    shutil.copy(os.path.join(frames, f"f{cover:04d}.png"), poster_png)
+    reel["poster_v"] = 2
     mp4 = os.path.join(out_dir, "video.mp4")
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-framerate", str(FPS), "-i", os.path.join(frames, "f%04d.png"), "-i", music, "-i", vo, "-filter_complex",
                     f"[2:a]aresample=44100,apad=whole_dur={T['dur']},volume=1.0,asplit=2[vo][sc];[1:a][sc]sidechaincompress=threshold=0.02:ratio=8:attack=15:release=350[duck];"
