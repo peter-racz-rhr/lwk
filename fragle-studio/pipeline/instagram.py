@@ -178,3 +178,40 @@ def publish_reel(video_path, caption, progress=lambda step: None):
 
 # ---------- schedule defaults ----------
 DEFAULT_TIMES = {1: ["18:00"], 2: ["12:00", "19:00"], 3: ["10:00", "15:00", "20:00"]}
+
+
+def _metric(entry):
+    if "total_value" in entry:
+        return entry["total_value"].get("value")
+    vals = entry.get("values") or []
+    return vals[0].get("value") if vals else None
+
+
+def fetch_stats():
+    """Account numbers + recent posts with their engagement. Insights need an extra permission, so they're optional."""
+    cfg = load()
+    token, acct = cfg.get("token"), cfg.get("account_id")
+    if not token or not acct:
+        raise IGError("Instagram isn't connected yet.")
+    host = f"{cfg.get('host') or _host(token)}/{VERSION}"
+    account = _call("GET", f"{host}/{acct}", {"fields": "username,followers_count,follows_count,media_count,profile_picture_url",
+                                              "access_token": token})
+    media = _call("GET", f"{host}/{acct}/media", {"fields": "id,caption,media_type,media_product_type,permalink,timestamp,"
+                                                            "like_count,comments_count,thumbnail_url", "limit": 50,
+                                                  "access_token": token}).get("data", [])
+    insights_error = None
+    for m in media:
+        got, err = False, None
+        for metrics in ("views,reach,saved,shares,total_interactions", "reach,saved,shares,total_interactions"):
+            try:
+                r = _call("GET", f"{host}/{m['id']}/insights", {"metric": metrics, "access_token": token})
+                for e in r.get("data", []):
+                    m[e["name"]] = _metric(e)
+                got = True
+                break
+            except IGError as e:
+                err = str(e)
+        if not got:
+            insights_error = err
+            break
+    return {"account": account, "media": media, "insights_error": insights_error, "fetched_at": time.time()}

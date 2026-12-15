@@ -13,3 +13,4 @@ library/_img/*
 !library/_img/.gitkeep
 VERSION
 update.json
+stats.json

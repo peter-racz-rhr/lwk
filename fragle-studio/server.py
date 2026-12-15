@@ -59,6 +59,7 @@ def list_videos():
             "notes": [n for n in r.get("notes", []) if isinstance(n, list) and len(n) == 3],
             "posted": bool(r.get("posted")),
             "permalink": r.get("permalink"),
+            "media_id": r.get("media_id"),
             "scheduled_at": r.get("scheduled_at"),
             "posted_at": r.get("posted_at"),
             "post_error": r.get("post_error"),
@@ -203,6 +204,47 @@ post_lock = threading.Lock()
 GAP = 20 * 60  # overdue posts (app was closed) go out at least 20 minutes apart
 
 
+STATS = os.path.join(ROOT, "stats.json")
+stats_state = {"refreshing": False, "error": None}
+
+
+def load_stats():
+    try:
+        with open(STATS, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def refresh_stats():
+    if stats_state["refreshing"] or not instagram.load().get("token"):
+        return
+    stats_state["refreshing"] = True
+    try:
+        new = instagram.fetch_stats()
+        old = load_stats()
+        hist = old.get("history", [])
+        day = time.strftime("%Y-%m-%d")
+        snap = {"date": day, "followers": new["account"].get("followers_count"), "media": new["account"].get("media_count")}
+        hist = [h for h in hist if h.get("date") != day] + [snap]
+        new["history"] = hist[-400:]
+        with open(STATS + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(new, f)
+        os.replace(STATS + ".tmp", STATS)
+        stats_state["error"] = None
+    except Exception as e:
+        stats_state["error"] = str(e)
+    finally:
+        stats_state["refreshing"] = False
+
+
+def stats_loop():
+    time.sleep(5)
+    while True:
+        refresh_stats()
+        time.sleep(30 * 60)
+
+
 def ig_public():
     cfg = instagram.load()
     per = int(cfg.get("per_day", 2))
@@ -336,6 +378,8 @@ class Handler(SimpleHTTPRequestHandler):
         if path == "/" or path == "/index.html":
             self.path = "/ui/index.html"
             return super().do_GET()
+        if path == "/api/stats":
+            return self.send_json({**load_stats(), **stats_state})
         if path == "/api/state":
             with lock:
                 js = [dict(j) for j in jobs[-20:]]
@@ -387,6 +431,9 @@ class Handler(SimpleHTTPRequestHandler):
                     if v["scheduled_at"] and not v["posted"]:
                         update_reel(v["id"], scheduled_at=None)
                 return self.send_json({"ok": True})
+            if path == "/api/stats/refresh":
+                refresh_stats()
+                return self.send_json({**load_stats(), **stats_state})
             if path == "/api/update":
                 def run():
                     if updater.check_and_apply():
@@ -399,6 +446,15 @@ class Handler(SimpleHTTPRequestHandler):
                 self.send_json({"ok": True})
                 threading.Timer(.3, lambda: os._exit(0)).start()
                 return
+            m = re.fullmatch(r"/api/videos/([\w-]+)/caption", path)
+            if m and os.path.isdir(os.path.join(LIB, m.group(1))):
+                cap = str(self.body().get("caption", "")).strip()
+                if not cap:
+                    return self.send_json({"error": "The caption can't be empty."}, 400)
+                if len(cap) > 2200:
+                    return self.send_json({"error": "Instagram allows 2,200 characters at most."}, 400)
+                update_reel(m.group(1), caption=cap)
+                return self.send_json({"ok": True})
             m = re.fullmatch(r"/api/videos/([\w-]+)/publish", path)
             if m and os.path.isdir(os.path.join(LIB, m.group(1))):
                 if not instagram.load().get("token"):
@@ -507,6 +563,7 @@ def main():
     threading.Thread(target=refresh_posters, daemon=True).start()
     threading.Thread(target=installer.make_shortcut, daemon=True).start()
     threading.Thread(target=auto_update, daemon=True).start()
+    threading.Thread(target=stats_loop, daemon=True).start()
     print(f"Fragle Studio is running at {url}  (close this window to stop it)")
     if "--no-browser" not in sys.argv:
         threading.Timer(.8, lambda: webbrowser.open(url)).start()

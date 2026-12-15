@@ -1,13 +1,16 @@
 "use strict";
 const $ = (s) => document.querySelector(s);
+const $$ = (s) => [...document.querySelectorAll(s)];
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-let state = { videos: [], jobs: [], checks: {}, ig: {}, posting: {}, now: Date.now() / 1000 };
-let view = "dash";
+let state = { videos: [], jobs: [], checks: {}, ig: {}, posting: {} };
+let stats = {};
+let page = "overview";
 let filter = "all";
 let loaded = false;
 let current = null;
-let skew = 0; // server clock - browser clock (seconds)
+let skew = 0;
+let dragging = false;
 
 async function api(path, body) {
   const res = await fetch(path, body === undefined ? { cache: "no-store" } : {
@@ -17,26 +20,34 @@ async function api(path, body) {
   if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
   return data;
 }
-
 function toast(msg) {
   const t = $("#toast");
   t.textContent = msg;
   t.classList.add("on");
   clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => t.classList.remove("on"), 2400);
+  toast.timer = setTimeout(() => t.classList.remove("on"), 2600);
 }
 
-/* ---------- time helpers ---------- */
+/* ---------- helpers ---------- */
 const now = () => Date.now() / 1000 + skew;
 const pad = (n) => String(n).padStart(2, "0");
 const hm = (ts) => { const d = new Date(ts * 1000); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 const dayKey = (ts) => { const d = new Date(ts * 1000); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
-const localInput = (ts) => { const d = new Date(ts * 1000); return `${dayKey(ts)}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+const localInput = (ts) => `${dayKey(ts)}T${hm(ts)}`;
+const fmt = (n) => n == null ? "—" : n >= 1e6 ? (n / 1e6).toFixed(1).replace(/\.0$/, "") + "M" : n >= 1e4 ? Math.round(n / 1e3) + "K" : Math.round(n).toLocaleString();
+const pct = (x) => x == null || !isFinite(x) ? "—" : (x * 100).toFixed(x < .1 ? 1 : 0) + "%";
 function dayLabel(ts) {
-  const today = dayKey(now()), tmr = dayKey(now() + 86400), k = dayKey(ts);
-  if (k === today) return "Today";
-  if (k === tmr) return "Tomorrow";
-  return new Date(ts * 1000).toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" });
+  const k = dayKey(ts);
+  if (k === dayKey(now())) return "Today";
+  if (k === dayKey(now() + 86400)) return "Tomorrow";
+  if (k === dayKey(now() - 86400)) return "Yesterday";
+  return new Date(ts * 1000).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+}
+function shortDay(ts) {
+  const k = dayKey(ts);
+  if (k === dayKey(now())) return "Today";
+  if (k === dayKey(now() + 86400)) return "Tmrw";
+  return new Date(ts * 1000).toLocaleDateString(undefined, { weekday: "short" });
 }
 function until(ts) {
   let s = Math.max(0, Math.round(ts - now()));
@@ -46,108 +57,372 @@ function until(ts) {
   const m = Math.floor(s / 60);
   return d ? `in ${d}d ${h}h` : h ? `in ${h}h ${m}m` : `in ${m}m`;
 }
-function shortDay(ts) {
-  const k = dayKey(ts);
-  if (k === dayKey(now())) return "Today";
-  if (k === dayKey(now() + 86400)) return "Tmrw";
-  return new Date(ts * 1000).toLocaleDateString(undefined, { weekday: "short" });
-}
 const num = (v) => v.id.split("-")[0];
-
-/* ---------- derived lists ---------- */
 const isPosting = (v) => !!(state.posting || {})[v.id];
 const scheduled = () => state.videos.filter((v) => !v.posted && v.scheduled_at).sort((a, b) => a.scheduled_at - b.scheduled_at);
 const ready = () => state.videos.filter((v) => !v.posted && !v.scheduled_at);
 const posted = () => state.videos.filter((v) => v.posted).sort((a, b) => (b.posted_at || 0) - (a.posted_at || 0));
+const media = () => (stats.media || []).slice().sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
+const byMedia = (id) => state.videos.find((v) => v.media_id && v.media_id === id);
+const mediaOf = (v) => v && v.media_id ? (stats.media || []).find((m) => m.id === v.media_id) : null;
+const interactions = (m) => m.total_interactions ?? ((m.like_count || 0) + (m.comments_count || 0) + (m.shares || 0) + (m.saved || 0));
+const hasInsights = () => (stats.media || []).some((m) => m.views != null || m.reach != null);
 
-/* ---------- dashboard ---------- */
-function renderDash() {
-  const ig = state.ig || {};
-  $("#connect-banner").hidden = !!ig.connected;
-  const sch = scheduled(), rdy = ready(), pst = posted();
-  const nxt = sch[0];
+/* ---------- tooltip ---------- */
+const tip = $("#tip");
+function showTip(e, html) {
+  tip.innerHTML = html;
+  tip.hidden = false;
+  const r = tip.getBoundingClientRect();
+  let x = e.clientX + 14, y = e.clientY + 14;
+  if (x + r.width > innerWidth - 8) x = e.clientX - r.width - 14;
+  if (y + r.height > innerHeight - 8) y = e.clientY - r.height - 14;
+  tip.style.left = x + "px";
+  tip.style.top = y + "px";
+}
+const hideTip = () => { tip.hidden = true; };
+document.addEventListener("mousemove", (e) => {
+  const t = e.target.closest("[data-tip]");
+  if (t) showTip(e, tips[t.dataset.tip] || ""); else hideTip();
+});
+let tips = {};
 
-  $("#next").innerHTML = nxt ? `
-    <button class="next-card" data-id="${esc(nxt.id)}">
-      <img src="${esc(nxt.poster)}" alt="">
-      <div>
-        <span class="eyebrow">${isPosting(nxt) ? "Posting now" : nxt.scheduled_at < now() ? "Overdue · goes out next" : "Next post"}</span>
-        <strong class="big" data-count="${nxt.scheduled_at}">${isPosting(nxt) ? esc(state.posting[nxt.id].step) : until(nxt.scheduled_at)}</strong>
-        <span class="when">${dayLabel(nxt.scheduled_at)} · ${hm(nxt.scheduled_at)}</span>
-        <p>${esc(nxt.hook)}</p>
-      </div>
-    </button>` : `
-    <div class="next-empty">
-      <span class="eyebrow">Next post</span>
-      <strong class="big">Nothing scheduled</strong>
-      <p>${rdy.length ? `${rdy.length} videos are ready. Use Auto-schedule to fill the next days.` : "Make some videos in the Library first."}</p>
-    </div>`;
-
-  const lastDay = sch.length ? dayLabel(sch[sch.length - 1].scheduled_at) : "–";
-  $("#stats").innerHTML = `
-    <div><dt>Scheduled</dt><dd>${sch.length}</dd><small>${sch.length ? "until " + esc(lastDay) : "none yet"}</small></div>
-    <div><dt>Ready</dt><dd>${rdy.length}</dd><small>not scheduled</small></div>
-    <div><dt>Posted</dt><dd>${pst.length}</dd><small>${pst[0] ? "last " + esc(dayLabel(pst[0].posted_at || now())) : "none yet"}</small></div>
-    <div><dt>Instagram</dt><dd class="${ig.connected ? "ok" : "off"}">${ig.connected ? "On" : "Off"}</dd><small>${ig.connected ? "@" + esc(ig.username) : "not connected"}</small></div>`;
-
-  // week strip
-  const days = [];
-  for (let i = 0; i < 7; i++) {
-    const ts = now() + i * 86400, k = dayKey(ts);
-    const items = sch.filter((v) => dayKey(v.scheduled_at) === k);
-    const d = new Date(ts * 1000);
-    days.push(`<div class="day${i === 0 ? " today" : ""}">
-      <div class="day-h"><span>${i === 0 ? "Today" : d.toLocaleDateString(undefined, { weekday: "short" })}</span><b>${d.getDate()}</b></div>
-      <div class="day-b">${items.length ? items.map((v) => `
-        <button class="slot" data-id="${esc(v.id)}" title="${esc(v.hook)}"><img src="${esc(v.poster)}" alt=""><span>${hm(v.scheduled_at)}</span></button>`).join("")
-        : `<span class="free">free</span>`}</div>
-    </div>`);
+/* ---------- charts (inline SVG) ---------- */
+function niceMax(v) {
+  if (v <= 0) return 1;
+  const p = Math.pow(10, Math.floor(Math.log10(v))), n = v / p;
+  return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10) * p;
+}
+function axis(W, H, P, max) {
+  let g = "";
+  for (let i = 0; i <= 4; i++) {
+    const y = P.t + (H - P.t - P.b) * (1 - i / 4);
+    g += `<line class="grid-l" x1="${P.l}" x2="${W - P.r}" y1="${y}" y2="${y}"/><text class="axis-t" x="${P.l - 8}" y="${y + 4}" text-anchor="end">${fmt(max * i / 4)}</text>`;
   }
-  $("#week").innerHTML = days.join("");
+  return g;
+}
+const barPath = (x, y, w, h, r) => h <= 0 ? "" : `M${x},${y + h}V${y + Math.min(r, h)}Q${x},${y} ${x + Math.min(r, w / 2)},${y}H${x + w - Math.min(r, w / 2)}Q${x + w},${y} ${x + w},${y + Math.min(r, h)}V${y + h}Z`;
 
-  // agenda
-  if (!sch.length) {
-    $("#agenda").innerHTML = `<p class="empty-s">No posts scheduled. Pick a rhythm in Auto-schedule and press <b>Schedule ready videos</b>, or open any video and set a time.</p>`;
-  } else {
-    let html = "", last = "";
-    for (const v of sch) {
-      const k = dayKey(v.scheduled_at);
-      if (k !== last) { html += `<h3 class="ag-day">${esc(dayLabel(v.scheduled_at))}</h3>`; last = k; }
-      const p = (state.posting || {})[v.id];
-      const late = v.scheduled_at < now() && !p;
-      html += `<div class="ag-row${p ? " posting" : ""}">
-        <button class="ag-thumb" data-id="${esc(v.id)}" aria-label="Open #${esc(num(v))}"><img src="${esc(v.poster)}" alt=""></button>
-        <div class="ag-main">
-          <div class="ag-time"><b>${hm(v.scheduled_at)}</b>${p ? `<span class="chip live">${esc(p.step)}</span>` : late ? `<span class="chip warn">overdue</span>` : ""}</div>
-          <p>${esc(v.hook)}</p>
-          <span class="muted small">#${esc(num(v))}</span>
-        </div>
-        <div class="ag-act">
-          <input type="datetime-local" value="${localInput(v.scheduled_at)}" data-resched="${esc(v.id)}" aria-label="Change time for #${esc(num(v))}">
-          <button class="icon" data-unsched="${esc(v.id)}" title="Remove from schedule" aria-label="Remove #${esc(num(v))} from schedule">×</button>
-        </div>
-      </div>`;
-    }
-    $("#agenda").innerHTML = html;
-  }
-
-  // ready + posted
-  $("#ready-n").textContent = rdy.length;
-  $("#ready").innerHTML = rdy.length ? rdy.slice(0, 40).map((v) => `
-    <div class="mini">
-      <button class="mini-open" data-id="${esc(v.id)}"><img src="${esc(v.poster)}" alt=""><span><b>#${esc(num(v))}</b> ${esc(v.hook)}</span></button>
-      ${v.post_error ? `<span class="chip warn" title="${esc(v.post_error)}">failed</span>` : ""}
-      <button class="btn sm" data-queue="${esc(v.id)}">Add</button>
-    </div>`).join("") : `<p class="empty-s">Everything is scheduled or posted. Generate more in the Library.</p>`;
-  $("#done-n").textContent = pst.length;
-  $("#done").innerHTML = pst.length ? pst.slice(0, 12).map((v) => `
-    <div class="mini">
-      <button class="mini-open" data-id="${esc(v.id)}"><img src="${esc(v.poster)}" alt=""><span><b>#${esc(num(v))}</b> ${esc(v.hook)}</span></button>
-      ${v.permalink ? `<a class="btn sm" href="${esc(v.permalink)}" target="_blank" rel="noopener">View ↗</a>` : `<span class="muted small">${v.posted_at ? esc(dayLabel(v.posted_at)) : ""}</span>`}
-    </div>`).join("") : `<p class="empty-s">Nothing posted yet.</p>`;
+function barChart(el, rows, { key, color, label, tipFn }) {
+  if (!rows.length) return void (el.innerHTML = `<div class="chart-empty">${label}</div>`);
+  const W = 720, H = 240, P = { l: 44, r: 8, t: 10, b: 26 };
+  const max = niceMax(Math.max(...rows.map((r) => r[key] || 0)));
+  const bw = (W - P.l - P.r) / rows.length, w = Math.max(4, Math.min(34, bw - 6));
+  let g = axis(W, H, P, max);
+  rows.forEach((r, i) => {
+    const v = r[key] || 0, h = (H - P.t - P.b) * v / max, x = P.l + bw * i + (bw - w) / 2, y = H - P.b - h;
+    const id = `b${el.id}${i}`;
+    tips[id] = tipFn(r);
+    g += `<path d="${barPath(x, y, w, h, 4)}" fill="${color}"/>`;
+    g += `<rect class="hit" data-tip="${id}" data-open="${esc(r._vid || "")}" data-link="${esc(r.permalink || "")}" x="${P.l + bw * i}" y="${P.t}" width="${bw}" height="${H - P.t - P.b}"/>`;
+    if (rows.length <= 24 && (i % Math.ceil(rows.length / 8) === 0)) g += `<text class="axis-t" x="${x + w / 2}" y="${H - 8}" text-anchor="middle">${esc(r._x)}</text>`;
+  });
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(label)}">${g}</svg>`;
 }
 
-/* auto-schedule times */
+function stackChart(el, rows, series, emptyMsg) {
+  if (!rows.length) return void (el.innerHTML = `<div class="chart-empty">${emptyMsg}</div>`);
+  const W = 720, H = 240, P = { l: 44, r: 8, t: 10, b: 26 };
+  const tot = (r) => series.reduce((s, k) => s + (r[k.key] || 0), 0);
+  const max = niceMax(Math.max(...rows.map(tot)));
+  const bw = (W - P.l - P.r) / rows.length, w = Math.max(4, Math.min(34, bw - 6));
+  let g = axis(W, H, P, max);
+  rows.forEach((r, i) => {
+    const x = P.l + bw * i + (bw - w) / 2;
+    let y = H - P.b;
+    const segs = series.map((s) => ({ s, h: (H - P.t - P.b) * (r[s.key] || 0) / max })).filter((q) => q.h > 0);
+    segs.forEach((q, j) => {
+      const top = j === segs.length - 1;
+      const h = Math.max(0, q.h - (j ? 2 : 0));
+      y -= q.h;
+      g += top ? `<path d="${barPath(x, y, w, h, 4)}" fill="${q.s.color}"/>` : `<rect x="${x}" y="${y + (j ? 2 : 0)}" width="${w}" height="${h}" fill="${q.s.color}"/>`;
+    });
+    const id = `s${el.id}${i}`;
+    tips[id] = `<b>${esc(r._title)}</b><br><span class="muted">${esc(r._x)}</span>` + series.map((s) => `<div class="row-t"><span><i style="background:${s.color}"></i>${s.name}</span><b>${fmt(r[s.key] || 0)}</b></div>`).join("");
+    g += `<rect class="hit" data-tip="${id}" data-open="${esc(r._vid || "")}" data-link="${esc(r.permalink || "")}" x="${P.l + bw * i}" y="${P.t}" width="${bw}" height="${H - P.t - P.b}"/>`;
+    if (rows.length <= 24 && (i % Math.ceil(rows.length / 8) === 0)) g += `<text class="axis-t" x="${x + w / 2}" y="${H - 8}" text-anchor="middle">${esc(r._x)}</text>`;
+  });
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Engagement per Reel">${g}</svg>`;
+}
+
+function lineChart(el, pts) {
+  const W = 360, H = 200, P = { l: 44, r: 10, t: 12, b: 26 };
+  const vals = pts.map((p) => p.v);
+  const lo = Math.min(...vals), hi = Math.max(...vals);
+  const pad0 = Math.max(1, Math.ceil((hi - lo) * .2));
+  const min = Math.max(0, lo - pad0), max = hi + pad0;
+  const X = (i) => P.l + (W - P.l - P.r) * (pts.length === 1 ? .5 : i / (pts.length - 1));
+  const Y = (v) => P.t + (H - P.t - P.b) * (1 - (v - min) / (max - min));
+  let g = "";
+  for (let i = 0; i <= 3; i++) {
+    const v = min + (max - min) * i / 3, y = Y(v);
+    g += `<line class="grid-l" x1="${P.l}" x2="${W - P.r}" y1="${y}" y2="${y}"/><text class="axis-t" x="${P.l - 8}" y="${y + 4}" text-anchor="end">${fmt(v)}</text>`;
+  }
+  const d = pts.map((p, i) => `${i ? "L" : "M"}${X(i)},${Y(p.v)}`).join("");
+  g += `<path d="${d}" fill="none" stroke="var(--s1)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+  const last = pts[pts.length - 1];
+  g += `<circle cx="${X(pts.length - 1)}" cy="${Y(last.v)}" r="4.5" fill="var(--s1)" stroke="var(--panel)" stroke-width="2"/>`;
+  const seg = (W - P.l - P.r) / Math.max(1, pts.length - 1);
+  pts.forEach((p, i) => {
+    const id = `f${i}`;
+    tips[id] = `<b>${fmt(p.v)} followers</b><br><span class="muted">${esc(p.label)}</span>`;
+    g += `<rect class="hit" data-tip="${id}" x="${X(i) - seg / 2}" y="${P.t}" width="${seg}" height="${H - P.t - P.b}"/>`;
+  });
+  [0, pts.length - 1].forEach((i) => { if (pts[i]) g += `<text class="axis-t" x="${X(i)}" y="${H - 8}" text-anchor="${i ? "end" : "start"}">${esc(pts[i].label)}</text>`; });
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Followers over time">${g}</svg>`;
+}
+
+function rhythmChart(el) {
+  const W = 720, H = 170, P = { l: 30, r: 8, t: 10, b: 26 };
+  const start = new Date(); start.setHours(0, 0, 0, 0); start.setDate(start.getDate() - 27);
+  const days = [];
+  for (let i = 0; i < 42; i++) { const d = new Date(start); d.setDate(start.getDate() + i); days.push({ ts: d.getTime() / 1000, posted: 0, sched: 0 }); }
+  const idx = (ts) => days.findIndex((d) => dayKey(d.ts) === dayKey(ts));
+  const postedTimes = (stats.media || []).length ? stats.media.map((m) => new Date(m.timestamp).getTime() / 1000) : posted().map((v) => v.posted_at).filter(Boolean);
+  postedTimes.forEach((t) => { const i = idx(t); if (i >= 0) days[i].posted++; });
+  scheduled().forEach((v) => { const i = idx(v.scheduled_at); if (i >= 0) days[i].sched++; });
+  const max = Math.max(3, ...days.map((d) => d.posted + d.sched));
+  const bw = (W - P.l - P.r) / days.length, w = Math.max(3, bw - 4);
+  let g = "";
+  for (let i = 0; i <= max; i += max > 4 ? 2 : 1) {
+    const y = P.t + (H - P.t - P.b) * (1 - i / max);
+    g += `<line class="grid-l" x1="${P.l}" x2="${W - P.r}" y1="${y}" y2="${y}"/><text class="axis-t" x="${P.l - 8}" y="${y + 4}" text-anchor="end">${i}</text>`;
+  }
+  const today = idx(now());
+  days.forEach((d, i) => {
+    const x = P.l + bw * i + (bw - w) / 2;
+    const hp = (H - P.t - P.b) * d.posted / max, hs = (H - P.t - P.b) * d.sched / max;
+    const base = H - P.b;
+    if (hp) g += d.sched ? `<rect x="${x}" y="${base - hp}" width="${w}" height="${hp}" fill="var(--s3)"/>` : `<path d="${barPath(x, base - hp, w, hp, 3)}" fill="var(--s3)"/>`;
+    if (hs) g += `<path d="${barPath(x, base - hp - hs, w, Math.max(0, hs - (hp ? 2 : 0)), 3)}" fill="var(--s4)"/>`;
+    const id = `r${i}`;
+    tips[id] = `<b>${esc(dayLabel(d.ts))}</b><div class="row-t"><span><i style="background:var(--s3)"></i>Posted</span><b>${d.posted}</b></div><div class="row-t"><span><i style="background:var(--s4)"></i>Scheduled</span><b>${d.sched}</b></div>`;
+    g += `<rect class="hit" data-tip="${id}" x="${P.l + bw * i}" y="${P.t}" width="${bw}" height="${H - P.t - P.b}"/>`;
+    if ((i % 7 === 0 && Math.abs(i - today) > 2) || i === today) g += `<text class="axis-t" x="${x + w / 2}" y="${H - 8}" text-anchor="middle" ${i === today ? 'style="fill:var(--accent)"' : ""}>${i === today ? "today" : new Date(d.ts * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" })}</text>`;
+  });
+  if (today >= 0) { const x = P.l + bw * today; g += `<line x1="${x}" x2="${x}" y1="${P.t}" y2="${H - P.b}" stroke="var(--accent)" stroke-dasharray="3 3" opacity=".6"/>`; }
+  el.innerHTML = `<div class="legend" style="margin-bottom:8px"><span><i style="background:var(--s3)"></i>Posted</span><span><i style="background:var(--s4)"></i>Scheduled</span></div><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Posts per day">${g}</svg>`;
+}
+
+/* ---------- overview ---------- */
+const ENG = [
+  { key: "like_count", name: "Likes", color: "var(--s1)" },
+  { key: "comments_count", name: "Comments", color: "var(--s2)" },
+  { key: "shares", name: "Shares", color: "var(--s3)" },
+  { key: "saved", name: "Saves", color: "var(--s4)" },
+];
+function mediaRows(n) {
+  return media().slice(-n).map((m) => {
+    const v = byMedia(m.id);
+    const t = new Date(m.timestamp).getTime() / 1000;
+    return { ...m, _vid: v ? v.id : "", _x: new Date(t * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" }),
+      _title: v ? v.hook : (m.caption || "").split("\n")[0].slice(0, 70) || "Reel" };
+  });
+}
+function renderOverview() {
+  const ig = state.ig || {}, acc = stats.account || {};
+  $("#connect-banner").hidden = !!ig.connected;
+  const when = stats.fetched_at ? `Numbers from ${dayLabel(stats.fetched_at).toLowerCase()} at ${hm(stats.fetched_at)}` : ig.connected ? "Fetching your numbers…" : "Connect Instagram to see your numbers";
+  $("#ov-sub").textContent = (ig.connected ? "@" + ig.username + " · " : "") + when;
+  $("#ov-refresh").hidden = !ig.connected;
+  $("#ov-refresh").disabled = !!stats.refreshing;
+  const note = $("#ov-note");
+  if (ig.connected && stats.error) { note.hidden = false; note.innerHTML = `<b>Couldn't load numbers:</b> ${esc(stats.error)}`; }
+  else if (ig.connected && stats.insights_error && (stats.media || []).length) {
+    note.hidden = false;
+    note.innerHTML = `<b>Views, reach, shares and saves are hidden by Meta.</b> To see them, add the <code>instagram_business_manage_insights</code> permission in your Meta app, make a new token and connect again. Likes and comments work already.`;
+  } else note.hidden = true;
+
+  const ms = media(), last30 = ms.filter((m) => new Date(m.timestamp).getTime() / 1000 > now() - 30 * 86400);
+  const hist = stats.history || [];
+  const weekAgo = hist.find((h) => h.date >= dayKey(now() - 7 * 86400));
+  const folDelta = acc.followers_count != null && weekAgo && weekAgo.followers != null ? acc.followers_count - weekAgo.followers : null;
+  const views30 = last30.reduce((s, m) => s + (m.views || 0), 0);
+  const inter30 = last30.reduce((s, m) => s + interactions(m), 0);
+  const er = hasInsights() && views30 ? inter30 / views30 : null;
+  const kp = [
+    ["Followers", ig.connected ? fmt(acc.followers_count) : "—", folDelta == null ? (ig.connected ? "tracking from today" : "not connected") : `${folDelta >= 0 ? "+" : ""}${folDelta} this week`, folDelta > 0],
+    hasInsights() ? ["Views, 30 days", fmt(views30), `${last30.length} Reels`] : ["Likes, 30 days", ig.connected ? fmt(last30.reduce((s, m) => s + (m.like_count || 0), 0)) : "—", `${last30.length} Reels`],
+    er != null ? ["Engagement rate", pct(er), "interactions ÷ views"] : ["Avg. likes per Reel", ms.length ? fmt(ms.reduce((s, m) => s + (m.like_count || 0), 0) / ms.length) : "—", `${ms.length} Reels counted`],
+    ["Scheduled", String(scheduled().length), scheduled().length ? `until ${dayLabel(scheduled().slice(-1)[0].scheduled_at)}` : `${ready().length} ready to schedule`],
+  ];
+  $("#kpis").innerHTML = kp.map(([t, v, s, up]) => `<dl class="kpi"><dt>${t}</dt><dd>${esc(v)}</dd><small class="${up ? "up" : ""}">${esc(s)}</small></dl>`).join("");
+
+  tips = {};
+  const rows = mediaRows(20);
+  const vk = hasInsights() ? "views" : "like_count";
+  $("#views-sub").textContent = hasInsights() ? "last 20 Reels" : "likes shown until views are allowed";
+  $("#views-sub").previousElementSibling.textContent = hasInsights() ? "Views per Reel" : "Likes per Reel";
+  barChart($("#ch-views"), rows, {
+    key: vk, color: "var(--accent)", label: ig.connected ? "No Reels on the account yet." : "Connect Instagram to see how each Reel does.",
+    tipFn: (r) => `<b>${esc(r._title)}</b><br><span class="muted">${esc(r._x)}</span><div class="row-t"><span>Views</span><b>${fmt(r.views)}</b></div><div class="row-t"><span>Reach</span><b>${fmt(r.reach)}</b></div><div class="row-t"><span>Likes</span><b>${fmt(r.like_count)}</b></div>`,
+  });
+  const series = hasInsights() ? ENG : ENG.slice(0, 2);
+  $("#eng-legend").innerHTML = series.map((s) => `<span><i style="background:${s.color}"></i>${s.name}</span>`).join("");
+  stackChart($("#ch-eng"), rows, series, ig.connected ? "No Reels yet." : "Connect Instagram to see likes, comments, shares and saves.");
+
+  const fol = $("#ch-fol");
+  const pts = hist.filter((h) => h.followers != null).map((h) => ({ v: h.followers, label: new Date(h.date + "T12:00").toLocaleDateString(undefined, { month: "short", day: "numeric" }) }));
+  if (!ig.connected) fol.innerHTML = `<div class="chart-empty">Connect Instagram to track followers.</div>`;
+  else if (pts.length < 2) fol.innerHTML = `<div class="chart-empty"><div><div class="hero-n">${fmt(acc.followers_count)}</div><p class="muted">followers now. The line starts growing tomorrow: the app saves a snapshot every day it's open.</p></div></div>`;
+  else lineChart(fol, pts.slice(-60));
+
+  const sch = scheduled(), nxt = sch[0];
+  $("#ov-next").innerHTML = nxt ? `
+    <button class="next-card" data-open="${esc(nxt.id)}"><img src="${esc(nxt.poster)}" alt="">
+      <div><span class="eyebrow">${isPosting(nxt) ? "Posting now" : nxt.scheduled_at < now() ? "Overdue · goes out next" : "Next post"}</span>
+      <span class="big" data-count="${nxt.scheduled_at}">${isPosting(nxt) ? esc(state.posting[nxt.id].step) : until(nxt.scheduled_at)}</span>
+      <span class="when">${esc(dayLabel(nxt.scheduled_at))} · ${hm(nxt.scheduled_at)}</span><p>${esc(nxt.hook)}</p></div></button>
+    <div class="next-list">${sch.slice(1, 6).map((v) => `<button data-open="${esc(v.id)}"><b>${esc(shortDay(v.scheduled_at))} ${hm(v.scheduled_at)}</b><span>${esc(v.hook)}</span></button>`).join("")}</div>`
+    : `<p class="empty-s">Nothing scheduled. Open <button class="link" data-goto="posts">Posts</button> and drag videos onto the calendar.</p>`;
+
+  const total = state.videos.length || 1, rd = ready().length, sc = sch.length, ps = posted().length;
+  $("#ov-pipe").innerHTML = `<div class="hero-n">${state.videos.length}</div><p class="muted">videos in your library</p>
+    <div class="pipe-bar">${[[ps, "var(--s3)"], [sc, "var(--s4)"], [rd, "var(--s1)"]].filter(([n]) => n).map(([n, c]) => `<i style="width:${n / total * 100}%;background:${c}"></i>`).join("")}</div>
+    <div class="pipe-rows"><div><i style="background:var(--s3)"></i><span>Posted</span><b>${ps}</b></div><div><i style="background:var(--s4)"></i><span>Scheduled</span><b>${sc}</b></div><div><i style="background:var(--s1)"></i><span>Ready</span><b>${rd}</b></div></div>
+    ${rd < 5 ? `<p class="muted" style="margin-top:12px">Running low. <button class="link" data-goto="create">Make more</button></p>` : ""}`;
+
+  rhythmChart($("#ch-rhythm"));
+
+  const top = ms.slice().sort((a, b) => (b.views ?? b.like_count ?? 0) - (a.views ?? a.like_count ?? 0)).slice(0, 10);
+  $("#ov-top").innerHTML = top.length ? `<table><thead><tr><th>Reel</th><th>Posted</th><th>Views</th><th>Reach</th><th>Likes</th><th>Comments</th><th>Shares</th><th>Saves</th><th>Eng. rate</th></tr></thead><tbody>${top.map((m) => {
+    const v = byMedia(m.id), t = new Date(m.timestamp).getTime() / 1000;
+    const title = v ? v.hook : (m.caption || "Reel").split("\n")[0];
+    const c = (x) => x == null ? `<td class="na">—</td>` : `<td>${fmt(x)}</td>`;
+    return `<tr><td><div class="post"><img src="${esc(v ? v.poster : m.thumbnail_url || "")}" alt=""><a href="${esc(m.permalink)}" target="_blank" rel="noopener">${esc(title)}</a></div></td><td>${esc(dayLabel(t))}</td>${c(m.views)}${c(m.reach)}${c(m.like_count)}${c(m.comments_count)}${c(m.shares)}${c(m.saved)}<td>${m.views ? pct(interactions(m) / m.views) : "—"}</td></tr>`;
+  }).join("")}</tbody></table>` : `<p class="empty-s">${ig.connected ? "Your Reels show up here once they're posted." : "Connect Instagram to rank your Reels."}</p>`;
+}
+$("#ov-refresh").addEventListener("click", async (e) => {
+  e.target.disabled = true; e.target.textContent = "Refreshing…";
+  try { stats = await api("/api/stats/refresh", {}); toast(stats.error ? stats.error : "Numbers updated"); } catch (err) { toast(err.message); }
+  e.target.textContent = "Refresh numbers"; e.target.disabled = false;
+  render();
+});
+async function loadStats() { try { stats = await api("/api/stats"); if (loaded) render(); } catch {} }
+
+/* ---------- posts calendar ---------- */
+const HOUR = 52;
+let weekStart = (() => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return d; })();
+let calScrolled = false;
+const dayDate = (i) => { const d = new Date(weekStart); d.setDate(d.getDate() + i); return d; };
+
+function renderCalendar() {
+  const end = dayDate(6);
+  const same = weekStart.getMonth() === end.getMonth();
+  $("#cal-range").textContent = `${weekStart.toLocaleDateString(undefined, { month: "short", day: "numeric" })} – ${end.toLocaleDateString(undefined, same ? { day: "numeric" } : { month: "short", day: "numeric" })}`;
+  const sch = scheduled(), pst = posted().filter((v) => v.posted_at);
+  let head = `<div></div>`, body = `<div class="hours">${Array.from({ length: 24 }, (_, h) => h ? `<span style="top:${h * HOUR}px">${pad(h)}:00</span>` : "").join("")}</div>`;
+  const todayK = dayKey(now());
+  for (let i = 0; i < 7; i++) {
+    const d = dayDate(i), ts = d.getTime() / 1000, k = dayKey(ts);
+    const items = [...sch.filter((v) => dayKey(v.scheduled_at) === k).map((v) => ({ v, t: v.scheduled_at, kind: "sched" })),
+                   ...pst.filter((v) => dayKey(v.posted_at) === k).map((v) => ({ v, t: v.posted_at, kind: "posted" }))].sort((a, b) => a.t - b.t);
+    head += `<div class="${k === todayK ? "today" : ""}">${d.toLocaleDateString(undefined, { weekday: "short" })} <b>${d.getDate()}</b>${items.length ? `<small>${items.length}</small>` : ""}</div>`;
+    let evs = "", lastEnd = -1, shift = false;
+    for (const it of items) {
+      const dt = new Date(it.t * 1000), min = dt.getHours() * 60 + dt.getMinutes(), top = min / 60 * HOUR;
+      shift = top < lastEnd ? !shift : false;
+      lastEnd = top + HOUR * .75;
+      const v = it.v, p = isPosting(v), late = it.kind === "sched" && it.t < now() && !p;
+      const cls = it.kind === "posted" ? "posted" : p ? "posting" : late ? "late" : "";
+      evs += `<div class="ev ${cls}" role="button" tabindex="0" data-open="${esc(v.id)}" ${it.kind === "sched" && !p ? `draggable="true" data-drag="${esc(v.id)}"` : ""}
+        style="top:${top}px;${shift ? "left:50%;" : ""}" title="${esc(hm(it.t) + " · " + v.hook)}"><img src="${esc(v.poster)}" alt=""><div><b>${hm(it.t)}${it.kind === "posted" ? " ✓" : p ? " · posting" : late ? " · overdue" : ""}</b><span>${esc(v.hook)}</span></div></div>`;
+    }
+    const nowLine = k === todayK ? `<div class="now-line" style="top:${(new Date().getHours() * 60 + new Date().getMinutes()) / 60 * HOUR}px"></div>` : "";
+    body += `<div class="daycol ${ts + 86400 < now() ? "past" : ""} ${k === todayK ? "today" : ""}" data-day="${i}">${evs}${nowLine}</div>`;
+  }
+  $("#cal-head").innerHTML = head;
+  $("#cal-body").innerHTML = body;
+  if (!calScrolled && page === "posts") {
+    const first = sch.find((v) => v.scheduled_at >= weekStart.getTime() / 1000);
+    $("#cal-scroll").scrollTop = Math.max(0, (first ? new Date(first.scheduled_at * 1000).getHours() - 1.5 : 8) * HOUR);
+    calScrolled = true;
+  }
+  renderTray();
+}
+
+function renderTray() {
+  const q = $("#tray-q").value.trim().toLowerCase();
+  const list = ready().filter((v) => !q || v.hook.toLowerCase().includes(q) || num(v).includes(q));
+  $("#tray-n").textContent = ready().length;
+  $("#tray-list").innerHTML = list.length ? list.map((v) => `
+    <div class="drag" draggable="true" data-drag="${esc(v.id)}" data-open="${esc(v.id)}" tabindex="0" title="Drag onto the calendar">
+      <img src="${esc(v.poster)}" alt=""><div>${v.post_error ? `<b class="fail">#${esc(num(v))} · last post failed</b>` : `<b>#${esc(num(v))}</b>`}<span>${esc(v.hook)}</span></div><span class="grip" aria-hidden="true">⋮⋮</span>
+    </div>`).join("") : `<p class="empty-s">${q ? "No match." : "Everything is on the calendar. Make more on the Create page."}</p>`;
+}
+$("#tray-q").addEventListener("input", renderTray);
+$("#cal-prev").addEventListener("click", () => { weekStart.setDate(weekStart.getDate() - 7); renderCalendar(); });
+$("#cal-next").addEventListener("click", () => { weekStart.setDate(weekStart.getDate() + 7); renderCalendar(); });
+$("#cal-today").addEventListener("click", () => {
+  const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); weekStart = d; calScrolled = false; renderCalendar();
+});
+
+// drag & drop
+let dragId = null;
+const ghost = document.createElement("div");
+ghost.className = "ghost";
+ghost.innerHTML = "<span></span>";
+function dropTime(col, e) {
+  const r = col.getBoundingClientRect();
+  const min = Math.max(0, Math.min(23 * 60 + 45, Math.round(((e.clientY - r.top) / HOUR * 60 - 10) / 15) * 15));
+  const d = dayDate(+col.dataset.day);
+  return { min, ts: new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, min).getTime() / 1000 };
+}
+document.addEventListener("dragstart", (e) => {
+  const el = e.target.closest && e.target.closest("[data-drag]");
+  if (!el) return;
+  dragId = el.dataset.drag;
+  dragging = true;
+  e.dataTransfer.setData("text/plain", dragId);
+  e.dataTransfer.effectAllowed = "move";
+  setTimeout(() => el.classList.add("dragging"), 0);
+  hideTip();
+});
+document.addEventListener("dragend", (e) => {
+  dragging = false; dragId = null;
+  ghost.remove();
+  $$(".dragging,.daycol.over,.unsched.over").forEach((x) => x.classList.remove("dragging", "over"));
+});
+$("#cal-body").addEventListener("dragover", (e) => {
+  const col = e.target.closest(".daycol");
+  if (!col || !dragId) return;
+  e.preventDefault();
+  const { min, ts } = dropTime(col, e);
+  $$(".daycol.over").forEach((x) => x !== col && x.classList.remove("over"));
+  col.classList.add("over");
+  ghost.style.top = (min / 60 * HOUR) + "px";
+  ghost.querySelector("span").textContent = ts < now() + 60 ? "in the past" : `${shortDay(ts)} ${hm(ts)}`;
+  if (ghost.parentNode !== col) col.appendChild(ghost);
+});
+$("#cal-body").addEventListener("dragleave", (e) => { if (!e.relatedTarget || !$("#cal-body").contains(e.relatedTarget)) { ghost.remove(); $$(".daycol.over").forEach((x) => x.classList.remove("over")); } });
+$("#cal-body").addEventListener("drop", async (e) => {
+  const col = e.target.closest(".daycol");
+  const id = e.dataTransfer.getData("text/plain") || dragId;
+  if (!col || !id) return;
+  e.preventDefault();
+  const { ts } = dropTime(col, e);
+  ghost.remove();
+  if (ts < now() + 60) return toast("That time has already passed. Pick a later one.");
+  const v = state.videos.find((x) => x.id === id);
+  if (v) v.scheduled_at = ts; // show it right away
+  renderCalendar();
+  await schedule(id, localInput(ts));
+  toast(`#${id.split("-")[0]} goes out ${dayLabel(ts)} at ${hm(ts)}`);
+});
+const un = $("#unsched");
+un.addEventListener("dragover", (e) => { if (dragId && scheduled().some((v) => v.id === dragId)) { e.preventDefault(); un.classList.add("over"); } });
+un.addEventListener("dragleave", () => un.classList.remove("over"));
+un.addEventListener("drop", async (e) => {
+  e.preventDefault(); un.classList.remove("over");
+  const id = e.dataTransfer.getData("text/plain") || dragId;
+  const v = state.videos.find((x) => x.id === id);
+  if (v) v.scheduled_at = null;
+  renderCalendar();
+  await schedule(id, null);
+  toast("Taken off the calendar");
+});
+
+// auto-fill
 const DEFAULT_TIMES = { 1: ["18:00"], 2: ["12:00", "19:00"], 3: ["10:00", "15:00", "20:00"] };
 let times = null;
 function renderTimes() {
@@ -157,20 +432,6 @@ function renderTimes() {
 }
 $("#per").addEventListener("change", () => { times = null; renderTimes(); });
 $("#times").addEventListener("change", (e) => { if (e.target.dataset.ti) times[+e.target.dataset.ti] = e.target.value; });
-
-function nextFreeSlot() {
-  const taken = new Set(scheduled().map((v) => Math.floor(v.scheduled_at / 60)));
-  const base = new Date(now() * 1000);
-  for (let d = 0; d < 120; d++) {
-    for (const t of [...times].sort()) {
-      const [h, m] = t.split(":").map(Number);
-      const ts = new Date(base.getFullYear(), base.getMonth(), base.getDate() + d, h, m).getTime() / 1000;
-      if (ts > now() + 300 && !taken.has(Math.floor(ts / 60))) return ts;
-    }
-  }
-  return now() + 3600;
-}
-
 $("#fill").addEventListener("click", async () => {
   if (!ready().length) return toast("No ready videos to schedule.");
   try {
@@ -180,143 +441,163 @@ $("#fill").addEventListener("click", async () => {
   } catch (err) { toast(err.message); }
 });
 $("#clear-sched").addEventListener("click", async () => {
-  if (!scheduled().length || !confirm("Remove every upcoming post from the schedule? The videos stay in your library.")) return;
+  if (!scheduled().length || !confirm("Take every upcoming post off the calendar? The videos stay in your library.")) return;
   await api("/api/schedule/clear", {}).catch((e) => toast(e.message));
   refresh(true);
 });
-
 async function schedule(id, at) {
-  try {
-    await api(`/api/videos/${id}/schedule`, { at });
-    refresh(true);
-  } catch (err) { toast(err.message); }
+  try { await api(`/api/videos/${id}/schedule`, { at }); } catch (err) { toast(err.message); }
+  refresh(true);
+}
+function nextFreeSlot() {
+  const taken = new Set(scheduled().map((v) => Math.floor(v.scheduled_at / 60)));
+  const base = new Date(now() * 1000), ts0 = times || DEFAULT_TIMES[2];
+  for (let d = 0; d < 120; d++) for (const t of [...ts0].sort()) {
+    const [h, m] = t.split(":").map(Number);
+    const ts = new Date(base.getFullYear(), base.getMonth(), base.getDate() + d, h, m).getTime() / 1000;
+    if (ts > now() + 300 && !taken.has(Math.floor(ts / 60))) return ts;
+  }
+  return now() + 3600;
 }
 
-$("#view-dash").addEventListener("click", (e) => {
-  const q = e.target.closest("[data-queue]");
-  if (q) {
-    const ts = nextFreeSlot();
-    schedule(q.dataset.queue, localInput(ts));
-    return toast(`Added for ${dayLabel(ts)} ${hm(ts)}`);
-  }
-  const u = e.target.closest("[data-unsched]");
-  if (u) return schedule(u.dataset.unsched, null);
-  const o = e.target.closest("[data-id]");
-  if (o && !e.target.closest("input")) openDetail(o.dataset.id);
-});
-$("#view-dash").addEventListener("change", (e) => {
-  if (e.target.dataset.resched && e.target.value) schedule(e.target.dataset.resched, e.target.value);
-});
-$("#banner-connect").addEventListener("click", () => openIG());
-
-/* ---------- library ---------- */
+/* ---------- create ---------- */
 const STEP_PCT = { "Waiting": 0, "Recording voice": 8, "Composing": 14, "Rendering": null, "Encoding": 94, "Done": 100 };
-
-function jobCards() {
+function jobRows() {
   const out = [];
+  const row = (id, title, sub, p, err, dismiss) => `<div class="job-row${err ? " error" : ""}"><span class="bars${err ? "" : " busy"}" aria-hidden="true"><i></i><i></i><i></i></span>
+    <div><b>${esc(title)}</b>${sub ? `<p>${esc(sub)}</p>` : ""}</div>${p != null ? `<div class="bar"><i style="width:${p}%"></i></div>` : ""}${dismiss ? `<button class="link" data-dismiss="${esc(id)}">Dismiss</button>` : ""}</div>`;
   for (const j of state.jobs) {
-    if (j.status === "queued" || j.status === "writing") {
-      out.push(jobCard(j.id, j.status === "queued" ? "Waiting in line" : "Writing hooks", j.idea ? `“${j.idea}”` : `${j.count} new video${j.count > 1 ? "s" : ""}`, null, false));
-    } else if (j.status === "error") {
-      out.push(jobCard(j.id, "Couldn't make videos", j.error || "Something went wrong", null, true, true));
-    } else {
-      for (const it of j.items) {
-        if (it.status === "done") continue;
-        if (it.status === "error") { out.push(jobCard(j.id, "This one failed", it.step, null, true, true, it.hook)); continue; }
-        const pct = it.step === "Rendering" ? 14 + Math.round((it.pct || 0) * .8) : (STEP_PCT[it.step] ?? 0);
-        out.push(jobCard(j.id, it.step === "Rendering" ? `Rendering ${it.pct || 0}%` : it.step, it.hook, pct, false));
-      }
+    if (j.status === "queued" || j.status === "writing") out.push(row(j.id, j.status === "queued" ? "Waiting in line" : "Claude is writing hooks", j.idea ? `“${j.idea}” · ${j.count} video${j.count > 1 ? "s" : ""}` : `${j.count} video${j.count > 1 ? "s" : ""}`, null));
+    else if (j.status === "error") out.push(row(j.id, "Couldn't make videos", j.error || "Something went wrong", null, true, true));
+    else for (const it of j.items) {
+      if (it.status === "done") continue;
+      if (it.status === "error") { out.push(row(j.id, "This one failed: " + (it.step || ""), it.hook, null, true, true)); continue; }
+      const p = it.step === "Rendering" ? 14 + Math.round((it.pct || 0) * .8) : (STEP_PCT[it.step] ?? 0);
+      out.push(row(j.id, it.step === "Rendering" ? `Rendering ${it.pct || 0}%` : it.step, it.hook, p));
     }
   }
-  return out.join("");
+  return out;
 }
-
-function jobCard(id, step, sub, pct, error, dismissable, hook) {
-  return `<div class="card job${error ? " error" : ""}" role="status">
-    <div class="thumb">
-      <span class="bars${error ? "" : " busy"}" aria-hidden="true"><i></i><i></i><i></i></span>
-      <div class="step">${esc(step)}</div>
-      ${hook ? `<div class="sub">${esc(hook)}</div>` : ""}
-      ${sub && sub !== hook ? `<div class="sub">${esc(sub)}</div>` : ""}
-      ${pct != null ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ""}
-      ${dismissable ? `<button class="dismiss" data-dismiss="${esc(id)}">Dismiss</button>` : ""}
-    </div>
-  </div>`;
+function renderCreate() {
+  const rows = jobRows();
+  $("#jobs").innerHTML = rows.length ? rows.join("") : `<p class="empty-s">Nothing cooking. Pick an idea above and press Generate.</p>`;
+  const recent = state.videos.slice().sort((a, b) => (b.created || 0) - (a.created || 0)).slice(0, 6);
+  $("#recent").innerHTML = recent.map(videoCard).join("");
 }
+$("#chips").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  const t = $("#idea");
+  t.value = t.value.trim() ? `${t.value.trim()}, ${b.textContent}` : b.textContent;
+  t.focus();
+});
+$("#composer").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const idea = $("#idea").value.trim(), count = +new FormData(e.target).get("count");
+  $("#go").disabled = true;
+  try {
+    await api("/api/generate", { idea, count });
+    $("#idea").value = "";
+    toast(`Making ${count} video${count > 1 ? "s" : ""}. You can keep working.`);
+    refresh(true);
+  } catch (err) { toast(err.message); } finally { renderChecks(); }
+});
+$("#jobs").addEventListener("click", async (e) => {
+  const d = e.target.closest("[data-dismiss]");
+  if (d) { await api(`/api/jobs/${d.dataset.dismiss}/dismiss`, {}).catch(() => {}); refresh(true); }
+});
 
+/* ---------- library ---------- */
 function videoCard(v) {
-  const tag = v.posted ? `<span class="tag posted">Posted</span>`
-    : isPosting(v) ? `<span class="tag posting">Posting…</span>`
-    : v.scheduled_at ? `<span class="tag sched">${esc(shortDay(v.scheduled_at))} ${hm(v.scheduled_at)}</span>` : "";
-  return `<button class="card" data-id="${esc(v.id)}" aria-label="Open video ${esc(num(v))}: ${esc(v.hook)}">
-    <div class="thumb"><img src="${esc(v.poster)}" alt="" loading="lazy">${tag}</div>
-    <div class="meta"><span class="num">#${esc(num(v))}</span><p>${esc(v.hook)}</p></div>
-  </button>`;
+  const m = mediaOf(v);
+  const tag = v.posted ? `<span class="tag posted">Posted</span>` : isPosting(v) ? `<span class="tag posting">Posting…</span>`
+    : v.scheduled_at ? `<span class="tag sched">${esc(shortDay(v.scheduled_at))} ${hm(v.scheduled_at)}</span>` : v.post_error ? `<span class="tag fail">Post failed</span>` : "";
+  const vw = m ? `<span class="views">${m.views != null ? "▶ " + fmt(m.views) : "♥ " + fmt(m.like_count)}</span>` : "";
+  return `<button class="card" data-open="${esc(v.id)}" aria-label="Open video ${esc(num(v))}: ${esc(v.hook)}">
+    <div class="thumb"><img src="${esc(v.poster)}" alt="" loading="lazy">${tag}${vw}</div>
+    <div class="meta"><span class="num">#${esc(num(v))}</span><p>${esc(v.hook)}</p></div></button>`;
 }
-
-function renderLib() {
+function renderLibrary() {
   const all = state.videos;
-  const counts = { all: all.length, todo: all.filter((v) => !v.posted && !v.scheduled_at).length, sched: scheduled().length, posted: posted().length };
-  document.querySelectorAll(".filters button").forEach((b) => {
-    b.innerHTML = `${{ all: "All", todo: "To post", sched: "Scheduled", posted: "Posted" }[b.dataset.f]}<small>${counts[b.dataset.f]}</small>`;
-  });
-  const list = all.filter((v) => filter === "all" || (filter === "posted" ? v.posted : filter === "sched" ? (!v.posted && v.scheduled_at) : (!v.posted && !v.scheduled_at))).slice().reverse();
-  const jobs = filter === "posted" || filter === "sched" ? "" : jobCards();
-  $("#grid").innerHTML = jobs + list.map(videoCard).join("");
+  const counts = { all: all.length, todo: ready().length, sched: scheduled().length, posted: posted().length };
+  $$(".filters button").forEach((b) => { b.innerHTML = `${{ all: "All", todo: "Ready", sched: "Scheduled", posted: "Posted" }[b.dataset.f]}<small>${counts[b.dataset.f]}</small>`; });
+  $("#li-sub").textContent = `${all.length} videos · ${counts.posted} posted · ${counts.sched} scheduled`;
+  const q = $("#lib-q").value.trim().toLowerCase();
+  const list = all.filter((v) => filter === "all" || (filter === "posted" ? v.posted : filter === "sched" ? (!v.posted && v.scheduled_at) : (!v.posted && !v.scheduled_at)))
+    .filter((v) => !q || [v.hook, v.answer, v.caption, ...(v.notes || []).map((n) => n[0])].join(" ").toLowerCase().includes(q)).slice().reverse();
+  $("#grid").innerHTML = list.map(videoCard).join("");
   const empty = $("#empty");
-  empty.hidden = !!(jobs || list.length);
-  empty.textContent = all.length === 0 ? "No videos yet. Type an idea above (or don't) and press Generate." : "Nothing here.";
+  empty.hidden = list.length > 0;
+  empty.textContent = all.length === 0 ? "No videos yet. Make some on the Create page." : "Nothing here.";
 }
+function setFilter(f) { filter = f; $$(".filters button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.f === f))); renderLibrary(); }
+document.querySelector(".filters").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) setFilter(b.dataset.f); });
+$("#lib-q").addEventListener("input", renderLibrary);
 
-/* ---------- shared ---------- */
+/* ---------- shell ---------- */
+function setPage(p) {
+  page = p;
+  $$(".nav button").forEach((b) => b.dataset.page === p ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
+  $$(".page").forEach((s) => { s.hidden = s.id !== "page-" + p; });
+  try { localStorage.setItem("fragle-page", p); } catch {}
+  if (p === "posts") calScrolled = false;
+  if (loaded) renderPage();
+  scrollTo(0, 0);
+}
+$(".nav").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) setPage(b.dataset.page); });
+document.addEventListener("click", (e) => {
+  const g = e.target.closest("[data-goto]");
+  if (g) return setPage(g.dataset.goto);
+  if (e.target.closest(".drag") && dragging) return;
+  const o = e.target.closest("[data-open]");
+  if (o && o.dataset.open) return openDetail(o.dataset.open);
+  if (o && o.dataset.link) window.open(o.dataset.link, "_blank", "noopener");
+});
+document.addEventListener("keydown", (e) => {
+  if ((e.key === "Enter" || e.key === " ") && e.target.matches(".ev[data-open], .drag[data-open]")) { e.preventDefault(); openDetail(e.target.dataset.open); }
+});
+
+function renderPage() {
+  if (page === "overview") renderOverview();
+  else if (page === "posts") renderCalendar();
+  else if (page === "create") renderCreate();
+  else renderLibrary();
+}
 function render() {
-  if (!loaded) {
-    $("#grid").innerHTML = Array.from({ length: 8 }, () => `<div class="skeleton"></div>`).join("");
-    return;
-  }
+  if (!loaded) { $("#grid").innerHTML = Array.from({ length: 8 }, () => `<div class="skeleton"></div>`).join(""); return; }
   const ig = state.ig || {};
   $("#ig-dot").className = "dot" + (ig.connected ? " on" : "");
   $("#ig-label").textContent = ig.connected ? "@" + ig.username : "Connect Instagram";
+  $("#nav-sched").textContent = scheduled().length || "";
+  const active = state.jobs.filter((j) => ["queued", "writing", "rendering"].includes(j.status)).length;
+  $("#nav-jobs").textContent = active || "";
   if (!times) renderTimes();
-  renderDash();
-  renderLib();
   renderChecks();
+  renderVersion();
+  if (!dragging) renderPage();
   if ($("#ig").open) renderIG();
   if (current) { current = state.videos.find((x) => x.id === current.id) || current; renderDetailState(); }
-  renderVersion();
-  const busy = state.jobs.some((j) => ["queued", "writing", "rendering"].includes(j.status)) || Object.keys(state.posting || {}).length;
+  const busy = active || Object.keys(state.posting || {}).length;
   document.querySelector(".brand .bars").classList.toggle("busy", !!busy);
 }
 
 function renderChecks() {
-  const c = state.checks, su = state.setup || {}, box = $("#setup"), missing = [];
+  const c = state.checks || {}, su = state.setup || {}, box = $("#setup"), missing = [];
   if (!c.ffmpeg) missing.push("ffmpeg");
   if (!c.node || !c.playwright) missing.push("the video renderer");
   if (c.packages === false) missing.push("the voice packages");
   if (!c.models) missing.push("Bella's voice");
   let html = "";
   if (!c.claude) html += `<p><b>Claude Code wasn't found.</b> To make new videos, install Claude Code, open a terminal, type <code>claude</code> and log in once. Then reopen Fragle Studio.</p>`;
-  if (su.running) {
-    html += `<div class="su-row"><span class="bars busy" aria-hidden="true"><i></i><i></i><i></i></span><div><b>${esc(su.step || "Setting up")}${su.pct != null ? ` ${su.pct}%` : ""}</b><p>This runs once and takes a few minutes.</p></div></div>`;
-  } else if (missing.length) {
-    html += `<div class="su-row"><div><b>One-time setup needed to make videos.</b> <span>Missing: ${missing.join(", ")}.</span>${su.error ? `<p class="su-err">Last try failed: ${esc(su.error)}</p>` : ""}</div><button class="primary" id="su-go">${su.error ? "Try again" : "Set up now"}</button></div>`;
-  }
-  box.hidden = !html;
+  if (su.running) html += `<div class="su-row"><span class="bars busy" aria-hidden="true"><i></i><i></i><i></i></span><div><b>${esc(su.step || "Setting up")}${su.pct != null ? ` ${su.pct}%` : ""}</b><p>This runs once and takes a few minutes.</p></div></div>`;
+  else if (missing.length) html += `<div class="su-row"><div><b>One-time setup needed to make videos.</b> <span>Missing: ${missing.join(", ")}.</span>${su.error ? `<p class="su-err">Last try failed: ${esc(su.error)}</p>` : ""}</div><button class="primary" id="su-go">${su.error ? "Try again" : "Set up now"}</button></div>`;
+  box.hidden = !html || page !== "create";
   box.innerHTML = html;
   box.classList.toggle("ok", !!su.running);
   $("#go").disabled = !!(missing.length || !c.claude || su.running);
   const btn = $("#su-go");
   if (btn) btn.onclick = async () => { btn.disabled = true; try { await api("/api/setup", {}); toast("Setting up…"); } catch (err) { toast(err.message); } refresh(true); };
 }
-
-function setView(v) {
-  view = v;
-  document.querySelectorAll(".tabs button").forEach((b) => { if (b.dataset.view === v) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); });
-  $("#view-dash").hidden = v !== "dash";
-  $("#view-lib").hidden = v !== "lib";
-  try { localStorage.setItem("fragle-view", v); } catch {}
-}
-document.querySelector(".tabs").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) setView(b.dataset.view); });
 
 /* ---------- detail ---------- */
 function openDetail(id) {
@@ -327,50 +608,66 @@ function openDetail(id) {
   $("#d-hook").textContent = v.hook;
   $("#d-notes").innerHTML = (v.notes || []).map(([n, bg, fg]) => `<span style="background:${esc(bg)};color:${esc(fg)}">${esc(n)}</span>`).join("");
   const ans = $("#d-answer");
-  ans.textContent = "Show answer";
-  ans.setAttribute("aria-expanded", "false");
-  ans.hidden = !v.answer;
+  ans.textContent = "Show answer"; ans.setAttribute("aria-expanded", "false"); ans.hidden = !v.answer;
   $("#d-caption").value = v.caption;
+  $("#d-cap-state").textContent = `${v.caption.length} / 2200`;
   $("#d-download").href = v.video;
   $("#d-download").setAttribute("download", `fragle-${v.id}.mp4`);
   $("#d-when").value = localInput(v.scheduled_at || nextFreeSlot());
+  const m = mediaOf(v);
+  $("#d-stats").hidden = !m;
+  if (m) $("#d-stats").innerHTML = [["Views", m.views], ["Likes", m.like_count], ["Comments", m.comments_count], ["Saves", m.saved]].map(([k, x]) => `<div><dt>${k}</dt><dd>${fmt(x)}</dd></div>`).join("");
   renderDetailState();
   const vid = $("#d-video");
   vid.poster = v.poster;
   vid.src = v.video;
   $("#detail").showModal();
 }
-
 function renderDetailState() {
   const v = current, ig = state.ig || {}, p = (state.posting || {})[v.id], btn = $("#d-ig"), st = $("#d-ig-status");
   $("#d-posted").textContent = v.posted ? "Mark as not posted" : "Mark as posted";
-  $("#d-sched").hidden = v.posted;
+  $("#d-sched").hidden = !!v.posted;
   $("#d-sched-remove").hidden = !v.scheduled_at;
   $("#d-sched-save").textContent = v.scheduled_at ? "Move" : "Schedule";
   if (v.posted) {
-    btn.textContent = "Posted on Instagram";
-    btn.disabled = true;
+    btn.textContent = "Posted on Instagram"; btn.disabled = true;
     st.innerHTML = v.permalink ? `<a href="${esc(v.permalink)}" target="_blank" rel="noopener">Open the post ↗</a>` : "";
   } else if (p) {
-    btn.textContent = "Posting…";
-    btn.disabled = true;
+    btn.textContent = "Posting…"; btn.disabled = true;
     st.textContent = p.step + " (this can take a minute or two)";
   } else {
-    btn.textContent = ig.connected ? "Post to Instagram now" : "Connect Instagram to post";
-    btn.disabled = false;
+    btn.textContent = ig.connected ? "Post to Instagram now" : "Connect Instagram to post"; btn.disabled = false;
     st.textContent = v.post_error ? `Last try didn't post: ${v.post_error}` : v.scheduled_at ? `Scheduled for ${dayLabel(v.scheduled_at)} at ${hm(v.scheduled_at)}.` : "";
   }
 }
-
+let capTimer = null;
+async function saveCaption() {
+  clearTimeout(capTimer);
+  const cur = current;
+  if (!cur) return;
+  const val = $("#d-caption").value.trim();
+  if (val === cur.caption) return;
+  try {
+    await api(`/api/videos/${cur.id}/caption`, { caption: val });
+    cur.caption = val;
+    const v = state.videos.find((x) => x.id === cur.id);
+    if (v) v.caption = val;
+    if (current === cur) $("#d-cap-state").textContent = `Saved · ${val.length} / 2200`;
+  } catch (err) { $("#d-cap-state").textContent = err.message; }
+}
+$("#d-caption").addEventListener("input", (e) => {
+  $("#d-cap-state").textContent = `${e.target.value.length} / 2200 · saving…`;
+  clearTimeout(capTimer);
+  capTimer = setTimeout(saveCaption, 700);
+});
+$("#d-caption").addEventListener("blur", saveCaption);
 function closeDetail() {
+  saveCaption();
   const vid = $("#d-video");
-  vid.pause();
-  vid.removeAttribute("src");
-  vid.load();
+  vid.pause(); vid.removeAttribute("src"); vid.load();
   $("#detail").close();
   current = null;
 }
-
 $("#d-close").addEventListener("click", closeDetail);
 $("#detail").addEventListener("cancel", (e) => { e.preventDefault(); closeDetail(); });
 $("#detail").addEventListener("click", (e) => { if (e.target === e.currentTarget) closeDetail(); });
@@ -387,15 +684,11 @@ $("#d-sched-save").addEventListener("click", async () => {
 });
 $("#d-sched-remove").addEventListener("click", async () => { await schedule(current.id, null); toast("Removed from schedule"); });
 $("#d-copy").addEventListener("click", async () => {
-  try { await navigator.clipboard.writeText(current.caption); } catch { $("#d-caption").select(); document.execCommand("copy"); }
+  try { await navigator.clipboard.writeText($("#d-caption").value); } catch { $("#d-caption").select(); document.execCommand("copy"); }
   toast("Caption copied");
 });
 $("#d-posted").addEventListener("click", async () => {
-  try {
-    await api(`/api/videos/${current.id}/posted`, { posted: !current.posted });
-    toast(!current.posted ? "Marked as posted" : "Moved back to To post");
-    refresh(true);
-  } catch (err) { toast(err.message); }
+  try { await api(`/api/videos/${current.id}/posted`, { posted: !current.posted }); toast(!current.posted ? "Marked as posted" : "Moved back to Ready"); refresh(true); } catch (err) { toast(err.message); }
 });
 $("#d-folder").addEventListener("click", () => api(`/api/videos/${current.id}/reveal-folder`, {}).catch((err) => toast(err.message)));
 $("#d-delete").addEventListener("click", async () => {
@@ -404,6 +697,7 @@ $("#d-delete").addEventListener("click", async () => {
 });
 $("#d-ig").addEventListener("click", async () => {
   if (!(state.ig || {}).connected) return openIG();
+  await saveCaption();
   if (!confirm("Post this Reel to Instagram now, with its caption?")) return;
   try { await api(`/api/videos/${current.id}/publish`, {}); toast("Posting to Instagram…"); refresh(true); } catch (err) { toast(err.message); }
 });
@@ -417,58 +711,27 @@ function renderIG() {
 }
 function openIG() { renderIG(); $("#ig").showModal(); }
 $("#ig-open").addEventListener("click", openIG);
+$("#banner-connect").addEventListener("click", openIG);
 $("#ig-close").addEventListener("click", () => $("#ig").close());
 $("#ig").addEventListener("click", (e) => { if (e.target === e.currentTarget) e.currentTarget.close(); });
 $("#ig-connect").addEventListener("submit", async (e) => {
   e.preventDefault();
   const btn = $("#ig-connect-btn");
-  btn.disabled = true;
-  btn.textContent = "Checking…";
-  $("#ig-err").textContent = "";
+  btn.disabled = true; btn.textContent = "Checking…"; $("#ig-err").textContent = "";
   try {
     const r = await api("/api/instagram/connect", { token: $("#ig-token").value, account_id: $("#ig-account").value });
     $("#ig-token").value = "";
     toast(`Connected as @${r.username}`);
     await refresh(true);
     $("#ig").close();
-  } catch (err) {
-    $("#ig-err").textContent = err.message;
-  } finally {
-    btn.disabled = false;
-    btn.textContent = "Connect";
-  }
+    api("/api/stats/refresh", {}).then((s) => { stats = s; render(); }).catch(() => {});
+  } catch (err) { $("#ig-err").textContent = err.message; }
+  finally { btn.disabled = false; btn.textContent = "Connect"; }
 });
 $("#ig-disconnect").addEventListener("click", async () => {
   if (!confirm("Disconnect Instagram? The token is removed from this computer and scheduled posts pause.")) return;
   await api("/api/instagram/disconnect", {}).catch(() => {});
   refresh(true);
-});
-
-/* ---------- library events ---------- */
-$("#composer").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const idea = $("#idea").value.trim();
-  const count = +new FormData(e.target).get("count");
-  $("#go").disabled = true;
-  try {
-    await api("/api/generate", { idea, count });
-    $("#idea").value = "";
-    toast(`Making ${count} video${count > 1 ? "s" : ""}. You can keep working.`);
-    if (filter !== "all") setFilter("all");
-    refresh(true);
-  } catch (err) { toast(err.message); } finally { renderChecks(); }
-});
-function setFilter(f) {
-  filter = f;
-  document.querySelectorAll(".filters button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.f === f)));
-  renderLib();
-}
-document.querySelector(".filters").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) setFilter(b.dataset.f); });
-$("#grid").addEventListener("click", async (e) => {
-  const d = e.target.closest("[data-dismiss]");
-  if (d) { await api(`/api/jobs/${d.dataset.dismiss}/dismiss`, {}).catch(() => {}); return refresh(true); }
-  const c = e.target.closest(".card[data-id]");
-  if (c) openDetail(c.dataset.id);
 });
 $("#quit").addEventListener("click", async () => {
   if (!confirm("Close Fragle Studio? Scheduled posts only go out while it's open.")) return;
@@ -508,7 +771,7 @@ async function refresh(force) {
       refresh.last = sig;
       state = s;
       loaded = true;
-      if (document.activeElement && document.activeElement.matches("#view-dash input[type=datetime-local], #times input")) return; // don't redraw under the cursor
+      if (document.activeElement && document.activeElement.matches("#times input, #d-when, #idea, #tray-q, #lib-q")) { renderVersion(); return; }
       render();
     }
   } catch {
@@ -521,11 +784,16 @@ function loop() {
   const busy = state.jobs.some((j) => ["queued", "writing", "rendering"].includes(j.status)) || (state.setup || {}).running || Object.keys(state.posting || {}).length;
   setTimeout(() => refresh().then(loop), busy ? 1500 : 5000);
 }
-setInterval(() => { // live countdown
+setInterval(() => {
   const el = document.querySelector("[data-count]");
-  if (el && !isPosting({ id: (scheduled()[0] || {}).id })) el.textContent = until(+el.dataset.count);
-}, 15000);
+  if (el && !Object.keys(state.posting || {}).length) el.textContent = until(+el.dataset.count);
+  if (page === "posts" && !dragging) { const l = document.querySelector(".now-line"); if (l) l.style.top = ((new Date().getHours() * 60 + new Date().getMinutes()) / 60 * HOUR) + "px"; }
+}, 30000);
+setInterval(loadStats, 5 * 60 * 1000);
 
-try { const v = localStorage.getItem("fragle-view"); if (v === "lib" || v === "dash") setView(v); } catch {}
+let start = "overview";
+try { const p = localStorage.getItem("fragle-page"); if (["overview", "posts", "create", "library"].includes(p)) start = p; } catch {}
+setPage(start);
 render();
+loadStats();
 refresh().then(loop);

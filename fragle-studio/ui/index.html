@@ -5,102 +5,145 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Fragle Studio</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23141413'/%3E%3Crect x='7' y='8' width='18' height='4' rx='2' fill='%23f2a65a'/%3E%3Crect x='7' y='14' width='13' height='4' rx='2' fill='%23e86a8e'/%3E%3Crect x='7' y='20' width='8' height='4' rx='2' fill='%237fb7a4'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="/ui/app.css?v=5">
+<link rel="stylesheet" href="/ui/app.css?v=7">
 </head>
 <body>
-<header class="top">
-  <div class="brand"><span class="bars" aria-hidden="true"><i></i><i></i><i></i></span><h1>Fragle <em>Studio</em></h1></div>
-  <nav class="tabs" aria-label="Sections">
-    <button data-view="dash" aria-current="page">Schedule</button>
-    <button data-view="lib">Library</button>
-  </nav>
-  <div class="top-r">
-    <button class="ig-btn" id="ig-open"><span class="dot" id="ig-dot"></span><span id="ig-label">Instagram</span></button>
-    <button class="quit" id="quit">Quit</button>
-  </div>
-</header>
-
-<main>
-  <div class="setup" id="setup" hidden></div>
-
-  <!-- ===== Schedule dashboard ===== -->
-  <section id="view-dash" class="view">
-    <div class="connect-banner" id="connect-banner" hidden>
-      <div><b>Connect Instagram to post on a schedule.</b> <span>Paste the token from Meta once. It stays on this PC.</span></div>
-      <button class="primary" id="banner-connect">Connect Instagram</button>
+<div class="shell">
+  <aside class="side-nav">
+    <div class="brand"><span class="bars" aria-hidden="true"><i></i><i></i><i></i></span><h1>Fragle <em>Studio</em></h1></div>
+    <nav class="nav" aria-label="Pages">
+      <button data-page="overview"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg><span>Overview</span></button>
+      <button data-page="posts"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/></svg><span>Posts</span><b class="nav-n" id="nav-sched"></b></button>
+      <button data-page="create"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.2 5.6L20 11l-5.8 2.4L12 19l-2.2-5.6L4 11l5.8-2.4z"/></svg><span>Create</span><b class="nav-n live" id="nav-jobs"></b></button>
+      <button data-page="library"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg><span>Library</span></button>
+    </nav>
+    <div class="nav-foot">
+      <button class="ig-btn" id="ig-open"><span class="dot" id="ig-dot"></span><span id="ig-label">Instagram</span></button>
+      <div class="ver"><span id="ver"></span><button class="link" id="upd">Check for updates</button></div>
+      <button class="quit" id="quit">Quit Fragle Studio</button>
     </div>
+  </aside>
 
-    <div class="hero">
-      <div class="next" id="next"></div>
-      <dl class="stats" id="stats"></dl>
-    </div>
+  <main>
+    <div class="setup" id="setup" hidden></div>
 
-    <div class="week" id="week" aria-label="Next 7 days"></div>
+    <!-- ===== Overview ===== -->
+    <section class="page" id="page-overview" aria-labelledby="ov-h">
+      <header class="page-h">
+        <div><h2 id="ov-h">Overview</h2><p class="muted" id="ov-sub"></p></div>
+        <button class="btn" id="ov-refresh">Refresh numbers</button>
+      </header>
+      <div class="connect-banner" id="connect-banner" hidden>
+        <div><b>Connect Instagram to see views, likes and followers.</b> <span>Paste the token from Meta once. It stays on this PC.</span></div>
+        <button class="primary" id="banner-connect">Connect Instagram</button>
+      </div>
+      <div class="note" id="ov-note" hidden></div>
+      <div class="kpis" id="kpis"></div>
+      <div class="ov-grid">
+        <section class="panel span2"><div class="panel-h"><h3>Views per Reel</h3><span class="muted small" id="views-sub"></span></div><div class="chart" id="ch-views"></div></section>
+        <section class="panel"><div class="panel-h"><h3>Up next</h3><button class="link" data-goto="posts">Open calendar</button></div><div id="ov-next"></div></section>
+        <section class="panel span2"><div class="panel-h"><h3>Engagement per Reel</h3><div class="legend" id="eng-legend"></div></div><div class="chart" id="ch-eng"></div></section>
+        <section class="panel"><div class="panel-h"><h3>Followers</h3></div><div class="chart" id="ch-fol"></div></section>
+        <section class="panel"><div class="panel-h"><h3>Content pipeline</h3></div><div id="ov-pipe"></div></section>
+        <section class="panel span2"><div class="panel-h"><h3>Posting rhythm</h3><span class="muted small">last 4 weeks + next 2</span></div><div class="chart" id="ch-rhythm"></div></section>
+        <section class="panel span3"><div class="panel-h"><h3>Top Reels</h3><span class="muted small">sorted by views</span></div><div class="table-wrap" id="ov-top"></div></section>
+      </div>
+    </section>
 
-    <div class="dash-grid">
-      <section class="panel" aria-labelledby="up-h">
-        <div class="panel-h"><h2 id="up-h">Upcoming</h2><button class="link" id="clear-sched">Clear schedule</button></div>
-        <div id="agenda"></div>
-      </section>
+    <!-- ===== Posts calendar ===== -->
+    <section class="page" id="page-posts" aria-labelledby="po-h" hidden>
+      <header class="page-h">
+        <div><h2 id="po-h">Posts</h2><p class="muted">Drag a video onto the calendar. Drop it on the exact time, in 15-minute steps.</p></div>
+        <div class="cal-nav">
+          <button class="btn icon-btn" id="cal-prev" aria-label="Previous week">‹</button>
+          <button class="btn" id="cal-today">Today</button>
+          <button class="btn icon-btn" id="cal-next" aria-label="Next week">›</button>
+          <span class="cal-range" id="cal-range"></span>
+        </div>
+      </header>
+      <div class="cal-layout">
+        <div class="cal" id="cal">
+          <div class="cal-head" id="cal-head"></div>
+          <div class="cal-scroll" id="cal-scroll"><div class="cal-body" id="cal-body"></div></div>
+        </div>
+        <aside class="tray" id="tray">
+          <div class="tray-h"><h3>Ready to post</h3><span class="muted small" id="tray-n"></span></div>
+          <input class="search" id="tray-q" type="search" placeholder="Search hooks…" aria-label="Search ready videos">
+          <div class="tray-list" id="tray-list"></div>
+          <div class="unsched" id="unsched">Drop here to take a post off the calendar</div>
+          <details class="autofill">
+            <summary>Auto-fill the calendar</summary>
+            <div class="field">
+              <span class="lbl">Posts per day</span>
+              <div class="count" role="radiogroup" aria-label="Posts per day" id="per">
+                <label><input type="radio" name="per" value="1"><span>1</span></label>
+                <label><input type="radio" name="per" value="2" checked><span>2</span></label>
+                <label><input type="radio" name="per" value="3"><span>3</span></label>
+              </div>
+            </div>
+            <div class="field"><span class="lbl">At</span><div class="times" id="times"></div></div>
+            <div class="field">
+              <label class="lbl" for="days">For the next</label>
+              <select id="days"><option value="7">7 days</option><option value="14" selected>14 days</option><option value="30">30 days</option></select>
+            </div>
+            <button class="go wide" id="fill">Fill free slots</button>
+            <button class="link" id="clear-sched">Clear the whole schedule</button>
+          </details>
+          <p class="muted small">Posts go out while Fragle Studio is open. Missed ones go out when you open it, 20 minutes apart.</p>
+        </aside>
+      </div>
+    </section>
 
-      <aside class="side">
-        <section class="panel" aria-labelledby="auto-h">
-          <h2 id="auto-h">Auto-schedule</h2>
-          <p class="muted">Fills the next days with your ready videos, in order.</p>
-          <div class="field">
-            <span class="lbl">Posts per day</span>
-            <div class="count" role="radiogroup" aria-label="Posts per day" id="per">
-              <label><input type="radio" name="per" value="1"><span>1</span></label>
-              <label><input type="radio" name="per" value="2" checked><span>2</span></label>
-              <label><input type="radio" name="per" value="3"><span>3</span></label>
+    <!-- ===== Create ===== -->
+    <section class="page" id="page-create" aria-labelledby="cr-h" hidden>
+      <header class="page-h"><div><h2 id="cr-h">Create</h2><p class="muted">Claude writes the hooks, Bella records the voice, and the video renders on this PC.</p></div></header>
+      <form class="create-box" id="composer" autocomplete="off">
+        <label class="lbl" for="idea">What should the videos be about? <span class="muted">(optional)</span></label>
+        <textarea id="idea" name="idea" maxlength="400" rows="3" placeholder="Leave it empty for a surprise, or try: gym bros, exes, Christmas, first dates…"></textarea>
+        <div class="chips" id="chips">
+          <button type="button">exes &amp; breakups</button><button type="button">gym bros</button><button type="button">Christmas</button>
+          <button type="button">first dates</button><button type="button">your mom's perfume</button><button type="button">office crush</button>
+          <button type="button">old money</button><button type="button">nostalgia, 2000s</button>
+        </div>
+        <div class="create-row">
+          <div class="field"><span class="lbl">How many</span>
+            <div class="count" role="radiogroup" aria-label="How many videos">
+              <label><input type="radio" name="count" value="1"><span>1</span></label>
+              <label><input type="radio" name="count" value="3" checked><span>3</span></label>
+              <label><input type="radio" name="count" value="5"><span>5</span></label>
+              <label><input type="radio" name="count" value="10"><span>10</span></label>
             </div>
           </div>
-          <div class="field"><span class="lbl">At</span><div class="times" id="times"></div></div>
-          <div class="field">
-            <label class="lbl" for="days">For the next</label>
-            <select id="days"><option value="7">7 days</option><option value="14" selected>14 days</option><option value="30">30 days</option></select>
-          </div>
-          <button class="go wide" id="fill">Schedule ready videos</button>
-          <p class="muted small">Posts go out while Fragle Studio is open. If your PC was off, missed posts go out when you open it, 20 minutes apart.</p>
-        </section>
+          <button type="submit" class="go" id="go">Generate videos</button>
+        </div>
+      </form>
+      <section class="panel" id="jobs-panel">
+        <div class="panel-h"><h3>In progress</h3></div>
+        <div id="jobs"></div>
+      </section>
+      <section>
+        <div class="panel-h plain"><h3>Recently made</h3><button class="link" data-goto="library">See all</button></div>
+        <div class="grid" id="recent"></div>
+      </section>
+    </section>
 
-        <section class="panel" aria-labelledby="ready-h">
-          <div class="panel-h"><h2 id="ready-h">Ready</h2><span class="muted" id="ready-n"></span></div>
-          <div id="ready" class="mini-list"></div>
-        </section>
+    <!-- ===== Library ===== -->
+    <section class="page" id="page-library" aria-labelledby="li-h" hidden>
+      <header class="page-h"><div><h2 id="li-h">Library</h2><p class="muted" id="li-sub"></p></div>
+        <input class="search" id="lib-q" type="search" placeholder="Search hooks, notes, answers…" aria-label="Search library"></header>
+      <nav class="filters" aria-label="Filter videos">
+        <button data-f="all" aria-pressed="true">All</button>
+        <button data-f="todo" aria-pressed="false">Ready</button>
+        <button data-f="sched" aria-pressed="false">Scheduled</button>
+        <button data-f="posted" aria-pressed="false">Posted</button>
+      </nav>
+      <section class="grid" id="grid" aria-live="polite"></section>
+      <p class="empty" id="empty" hidden></p>
+    </section>
+  </main>
+</div>
 
-        <section class="panel" aria-labelledby="done-h">
-          <div class="panel-h"><h2 id="done-h">Posted</h2><span class="muted" id="done-n"></span></div>
-          <div id="done" class="mini-list"></div>
-        </section>
-      </aside>
-    </div>
-  </section>
-
-  <!-- ===== Library ===== -->
-  <section id="view-lib" class="view" hidden>
-    <form class="composer" id="composer" autocomplete="off">
-      <label class="sr" for="idea">Idea for new videos (optional)</label>
-      <input id="idea" name="idea" maxlength="400" placeholder="Idea (optional): gym bros, exes, Christmas…">
-      <div class="count" role="radiogroup" aria-label="How many videos">
-        <label><input type="radio" name="count" value="1"><span>1</span></label>
-        <label><input type="radio" name="count" value="3" checked><span>3</span></label>
-        <label><input type="radio" name="count" value="5"><span>5</span></label>
-        <label><input type="radio" name="count" value="10"><span>10</span></label>
-      </div>
-      <button type="submit" class="go" id="go">Generate</button>
-    </form>
-    <nav class="filters" aria-label="Filter videos">
-      <button data-f="all" aria-pressed="true">All</button>
-      <button data-f="todo" aria-pressed="false">To post</button>
-      <button data-f="sched" aria-pressed="false">Scheduled</button>
-      <button data-f="posted" aria-pressed="false">Posted</button>
-    </nav>
-    <section class="grid" id="grid" aria-live="polite"></section>
-    <p class="empty" id="empty" hidden></p>
-  </section>
-  <footer class="foot"><span id="ver"></span> <button class="link" id="upd">Check for updates</button></footer>
-</main>
+<div class="tip" id="tip" role="tooltip" hidden></div>
 
 <dialog id="detail" aria-labelledby="d-hook">
   <div class="d-wrap">
@@ -110,6 +153,7 @@
       <h2 id="d-hook"></h2>
       <div class="notes" id="d-notes"></div>
       <button class="answer" id="d-answer" aria-expanded="false">Show answer</button>
+      <div class="d-stats" id="d-stats" hidden></div>
 
       <div class="sched-box" id="d-sched">
         <label class="lbl" for="d-when">Post on</label>
@@ -122,8 +166,8 @@
       <button class="ig-post" id="d-ig"></button>
       <p class="ig-status" id="d-ig-status" aria-live="polite"></p>
 
-      <label class="lbl" for="d-caption">Caption</label>
-      <textarea id="d-caption" readonly rows="6"></textarea>
+      <div class="cap-h"><label class="lbl" for="d-caption">Caption</label><span class="muted small" id="d-cap-state"></span></div>
+      <textarea id="d-caption" rows="7" maxlength="2200"></textarea>
       <div class="row">
         <button class="primary" id="d-copy">Copy caption</button>
         <a class="btn" id="d-download" download>Download</a>
@@ -144,20 +188,20 @@
       <p class="muted">Paste the token from Meta. It stays on this computer.</p>
       <label class="lbl" for="ig-token">Access token</label>
       <input id="ig-token" type="password" required placeholder="IGAA… or EAA…" spellcheck="false">
-      <label class="lbl" for="ig-account">Instagram account ID <span class="muted">(optional)</span></label>
+      <label class="lbl" for="ig-account">Instagram account ID</label>
       <input id="ig-account" inputmode="numeric" placeholder="17841…" spellcheck="false">
       <button class="primary" id="ig-connect-btn" type="submit">Connect</button>
       <p class="su-err" id="ig-err" aria-live="polite"></p>
     </form>
     <div id="ig-on" hidden>
       <p class="ig-who">Connected as <b id="ig-user"></b></p>
-      <p class="muted">Scheduled videos post automatically while the app is open. Manage the schedule on the Schedule tab.</p>
+      <p class="muted">Scheduled videos post automatically while the app is open.</p>
       <button class="danger" id="ig-disconnect">Disconnect</button>
     </div>
   </div>
 </dialog>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
-<script src="/ui/app.js?v=5"></script>
+<script src="/ui/app.js?v=7"></script>
 </body>
 </html>
