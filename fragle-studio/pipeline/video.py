@@ -95,29 +95,17 @@ def build(reel, port, progress=lambda step, pct=None: None):
     progress("Recording voice")
     reel["img"] = fetch_image(reel["fid"])
     vo = os.path.join(work, "vo.wav")
-    pop = reel.get("pop")  # optional picture that flies in after the hook: {"img": file path, "label": text, "emoji": fallback, "bg": colour}
-    T = voice.make_voice(reel["say"], vo, pop=1.6 if pop else 0)
+    T = voice.make_voice(reel["say"], vo)
     reel["T"] = T
 
     progress("Composing")
     widths = [100, 84, 68]
     notes = "".join(f'<i id="n{k + 1}" style="background:{c};color:{tc};width:{widths[k]}%">{escape(n)}</i>' for k, (n, c, tc) in enumerate(reel["notes"]))
     bars = "".join(f'<i style="background:{c};width:{widths[k]}%"></i>' for k, (n, c, tc) in enumerate(reel["notes"]))
-    pop_html = ""
-    if pop:
-        inner = f'<span class="em">{escape(pop.get("emoji", "✨"))}</span>'
-        src = pop.get("img")
-        if src and os.path.exists(src):
-            ext = os.path.splitext(src)[1].lower() or ".jpg"
-            shutil.copy(src, os.path.join(work, "pop" + ext))
-            shutil.copy(src, os.path.join(out_dir, "pop" + ext))
-            inner = f'<img src="pop{ext}" alt="">'
-        bg = escape(pop.get("bg", "linear-gradient(160deg,#2a2a2a,#0b0b0b)"))
-        pop_html = f'<div class="pop" id="pop"><div class="ph" style="background:{bg}">{inner}</div><div class="lb">{escape(pop.get("label", ""))}</div></div>'
     with open(os.path.join(HERE, "comp.tpl.html"), encoding="utf-8") as f:
         html = f.read()
     html = html.replace("__HOOK__", reel["hook"]).replace("__IMG__", reel["img"]).replace("__HFS__", str(reel.get("hfs", 128))) \
-        .replace("__NOTES__", notes).replace("__BARS__", bars).replace("__T__", json.dumps(T)).replace("__POP__", pop_html)
+        .replace("__NOTES__", notes).replace("__BARS__", bars).replace("__T__", json.dumps(T))
     with open(os.path.join(work, "comp.html"), "w", encoding="utf-8") as f:
         f.write(html)
     tj = os.path.join(work, "t.json")
@@ -145,7 +133,7 @@ def build(reel, port, progress=lambda step, pct=None: None):
         raise RuntimeError("Rendering failed: " + log[-400:])
 
     progress("Encoding")
-    thumb = round(((T["pop"] + .8) if T.get("pop") else (T["hook"] + .6)) * FPS)
+    thumb = round((T["hook"] + .6) * FPS)
     shutil.copy(os.path.join(frames, f"f{thumb:04d}.png"), os.path.join(frames, "f0000.png"))
     poster_png = os.path.join(work, "poster.png")  # app cover: notes + bottle on screen (more colourful than the hook)
     cover = min(total - 1, round((T["n3"] + T["q"]) / 2 * FPS))
