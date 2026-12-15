@@ -65,23 +65,32 @@ def _hosts(token):
     return [ig, fb] if token.startswith("IG") else [fb, ig]
 
 
+FB_HELP = ("This is a Facebook token (it starts with EAA), and it can't see an Instagram account. "
+           "Use the Instagram token instead: it starts with IGAA. In Meta for Developers open your app, "
+           "Instagram > API setup with Instagram login > Generate access tokens > Add account, log in as play_fragle, "
+           "then Generate token.")
+
+
 def _find_account(host, token):
     """Every way Meta lets a token say which Instagram account it belongs to."""
-    tries = [("me", {"fields": "user_id,username"}), ("me", {"fields": "id,username"}),
-             ("me/accounts", {"fields": "instagram_business_account{id,username}"})]
-    last = None
-    for path, params in tries:
+    if "graph.facebook.com" in host:  # Facebook tokens reach Instagram through a linked Facebook Page
         try:
-            r = _call("GET", f"{host}/{path}", dict(params, access_token=token))
+            r = _call("GET", f"{host}/me/accounts", {"fields": "instagram_business_account{id,username}", "access_token": token})
+        except IGError:
+            raise IGError(FB_HELP)
+        for page in r.get("data", []):
+            acct = page.get("instagram_business_account") or {}
+            if acct.get("id"):
+                return str(acct["id"]), acct.get("username")
+        raise IGError(FB_HELP)
+    last = None
+    for fields in ("user_id,username", "id,username"):
+        try:
+            r = _call("GET", f"{host}/me", {"fields": fields, "access_token": token})
         except IGError as e:
             last = e
             continue
-        if path == "me/accounts":
-            for page in r.get("data", []):
-                acct = page.get("instagram_business_account") or {}
-                if acct.get("id"):
-                    return str(acct["id"]), acct.get("username")
-        elif r.get("username"):
+        if r.get("username"):
             return str(r.get("user_id") or r.get("id")), r["username"]
     raise last or IGError("Couldn't find the Instagram account for this token.")
 
@@ -103,7 +112,8 @@ def connect(token, account_id=""):
             if not username:
                 raise IGError("This token can't see that Instagram account. Check the account ID.")
         except IGError as e:
-            errors.append(str(e))
+            errors.append(FB_HELP if "graph.facebook.com" in base and "IGAA" not in str(e) and str(e) != FB_HELP
+                          and not token.startswith("IG") else str(e))
             continue
         cfg = load()
         cfg.update(token=token, account_id=acct, username=username, host=base, connected_at=time.time())
