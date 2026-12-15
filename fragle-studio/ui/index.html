@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fragle Studio</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23141413'/%3E%3Crect x='7' y='8' width='18' height='4' rx='2' fill='%23f2a65a'/%3E%3Crect x='7' y='14' width='13' height='4' rx='2' fill='%23e86a8e'/%3E%3Crect x='7' y='20' width='8' height='4' rx='2' fill='%237fb7a4'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/ui/app.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="bars" aria-hidden="true"><i></i><i></i><i></i></span><h1>Fragle <em>Studio</em></h1></div>
+  <p class="counts" id="counts" aria-live="polite"></p>
+</header>
+
+<main>
+  <form class="composer" id="composer" autocomplete="off">
+    <label class="sr" for="idea">Idea for new videos (optional)</label>
+    <input id="idea" name="idea" maxlength="400" placeholder="Idea (optional): gym bros, exes, Christmas…">
+    <div class="count" role="radiogroup" aria-label="How many videos">
+      <label><input type="radio" name="count" value="1"><span>1</span></label>
+      <label><input type="radio" name="count" value="3" checked><span>3</span></label>
+      <label><input type="radio" name="count" value="5"><span>5</span></label>
+      <label><input type="radio" name="count" value="10"><span>10</span></label>
+    </div>
+    <button type="submit" class="go" id="go">Generate</button>
+  </form>
+  <div class="setup" id="setup" hidden></div>
+
+  <nav class="filters" aria-label="Filter videos">
+    <button data-f="all" aria-pressed="true">All</button>
+    <button data-f="todo" aria-pressed="false">To post</button>
+    <button data-f="posted" aria-pressed="false">Posted</button>
+  </nav>
+
+  <section class="grid" id="grid" aria-live="polite"></section>
+  <p class="empty" id="empty" hidden></p>
+</main>
+
+<dialog id="detail" aria-labelledby="d-hook">
+  <div class="d-wrap">
+    <video id="d-video" controls playsinline preload="metadata"></video>
+    <div class="d-side">
+      <div class="d-head">
+        <span class="d-id" id="d-id"></span>
+        <button class="x" id="d-close" aria-label="Close">×</button>
+      </div>
+      <h2 id="d-hook"></h2>
+      <div class="notes" id="d-notes"></div>
+      <button class="answer" id="d-answer" aria-expanded="false">Show answer</button>
+      <label class="lbl" for="d-caption">Caption</label>
+      <textarea id="d-caption" readonly rows="7"></textarea>
+      <div class="row">
+        <button class="primary" id="d-copy">Copy caption</button>
+        <a class="btn" id="d-download" download>Download</a>
+      </div>
+      <div class="row">
+        <button class="btn" id="d-posted"></button>
+        <button class="btn" id="d-folder">Show in folder</button>
+      </div>
+      <button class="danger" id="d-delete">Delete video</button>
+    </div>
+  </div>
+</dialog>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script src="/ui/app.js"></script>
+</body>
+</html>

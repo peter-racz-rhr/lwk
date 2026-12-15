@@ -1,0 +1,245 @@
+"use strict";
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+let state = { videos: [], jobs: [], checks: {} };
+let filter = "all";
+let loaded = false;
+let current = null;
+
+async function api(path, body) {
+  const res = await fetch(path, body === undefined ? {} : {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+  return data;
+}
+
+function toast(msg) {
+  const t = $("#toast");
+  t.textContent = msg;
+  t.classList.add("on");
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => t.classList.remove("on"), 2200);
+}
+
+/* ---------- rendering ---------- */
+const STEP_PCT = { "Waiting": 0, "Recording voice": 8, "Composing": 14, "Rendering": null, "Encoding": 94, "Done": 100 };
+
+function jobCards() {
+  const out = [];
+  for (const j of state.jobs) {
+    if (j.status === "queued" || j.status === "writing") {
+      out.push(jobCard(j.id, j.status === "queued" ? "Waiting in line" : "Writing hooks", j.idea ? `“${j.idea}”` : `${j.count} new video${j.count > 1 ? "s" : ""}`, null, false));
+    } else if (j.status === "error") {
+      out.push(jobCard(j.id, "Couldn't make videos", j.error || "Something went wrong", null, true, true));
+    } else {
+      for (const it of j.items) {
+        if (it.status === "done") continue; // the finished video shows up as a normal card
+        if (it.status === "error") { out.push(jobCard(j.id, "This one failed", it.step, null, true, true, it.hook)); continue; }
+        const pct = it.step === "Rendering" ? 14 + Math.round((it.pct || 0) * .8) : (STEP_PCT[it.step] ?? 0);
+        out.push(jobCard(j.id, it.step === "Rendering" ? `Rendering ${it.pct || 0}%` : it.step, it.hook, pct, false));
+      }
+    }
+  }
+  return out.join("");
+}
+
+function jobCard(id, step, sub, pct, error, dismissable, hook) {
+  return `<div class="card job${error ? " error" : ""}" role="status">
+    <div class="thumb">
+      <span class="bars${error ? "" : " busy"}" aria-hidden="true"><i></i><i></i><i></i></span>
+      <div class="step">${esc(step)}</div>
+      ${hook ? `<div class="sub">${esc(hook)}</div>` : ""}
+      ${sub && sub !== hook ? `<div class="sub">${esc(sub)}</div>` : ""}
+      ${pct != null ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ""}
+      ${dismissable ? `<button class="dismiss" data-dismiss="${esc(id)}">Dismiss</button>` : ""}
+    </div>
+  </div>`;
+}
+
+function videoCard(v) {
+  const n = v.id.split("-")[0];
+  return `<button class="card" data-id="${esc(v.id)}" aria-label="Open video ${esc(n)}: ${esc(v.hook)}">
+    <div class="thumb">
+      <img src="${esc(v.poster)}" alt="" loading="lazy">
+      ${v.posted ? `<span class="tag posted">Posted</span>` : ""}
+    </div>
+    <div class="meta"><span class="num">#${esc(n)}</span><p>${esc(v.hook)}</p></div>
+  </button>`;
+}
+
+function render() {
+  const grid = $("#grid"), empty = $("#empty");
+  if (!loaded) {
+    grid.innerHTML = Array.from({ length: 8 }, () => `<div class="skeleton"></div>`).join("");
+    return;
+  }
+  const all = state.videos;
+  const posted = all.filter((v) => v.posted).length;
+  $("#counts").innerHTML = `<b>${all.length}</b> video${all.length === 1 ? "" : "s"} · <b>${all.length - posted}</b> to post`;
+  document.querySelectorAll(".filters button").forEach((b) => {
+    const c = { all: all.length, todo: all.length - posted, posted }[b.dataset.f];
+    b.innerHTML = `${b.textContent.replace(/\d+$/, "").trim()}<small>${c}</small>`;
+  });
+
+  const list = all.filter((v) => filter === "all" || (filter === "posted") === v.posted).slice().reverse();
+  const jobs = filter === "posted" ? "" : jobCards();
+  grid.innerHTML = jobs + list.map(videoCard).join("");
+
+  empty.hidden = !!(jobs || list.length);
+  empty.textContent = all.length === 0 ? "No videos yet. Type an idea above (or don't) and press Generate."
+    : filter === "posted" ? "Nothing marked as posted yet." : "Everything is posted. Make some more.";
+
+  const busy = state.jobs.some((j) => ["queued", "writing", "rendering"].includes(j.status));
+  document.querySelector(".brand .bars").classList.toggle("busy", busy);
+  renderChecks();
+}
+
+function renderChecks() {
+  const c = state.checks, box = $("#setup"), missing = [];
+  if (!c.claude) missing.push("Claude Code isn't installed or isn't on PATH. Install it, run <code>claude</code> once and log in.");
+  if (!c.ffmpeg) missing.push("ffmpeg is missing. Run <code>setup.bat</code>.");
+  if (!c.node || !c.playwright) missing.push("The video renderer isn't installed. Run <code>setup.bat</code>.");
+  if (!c.models) missing.push("The voice model isn't downloaded. Run <code>setup.bat</code>.");
+  box.hidden = !missing.length;
+  box.innerHTML = missing.length ? `<b>Can't make new videos yet.</b> ${missing.join(" ")}` : "";
+  $("#go").disabled = !!missing.length;
+}
+
+/* ---------- detail ---------- */
+function openDetail(id) {
+  const v = state.videos.find((x) => x.id === id);
+  if (!v) return;
+  current = v;
+  $("#d-id").textContent = `#${v.id}`;
+  $("#d-hook").textContent = v.hook;
+  $("#d-notes").innerHTML = (v.notes || []).map(([n, bg, fg]) => `<span style="background:${esc(bg)};color:${esc(fg)}">${esc(n)}</span>`).join("");
+  const ans = $("#d-answer");
+  ans.textContent = "Show answer";
+  ans.setAttribute("aria-expanded", "false");
+  ans.hidden = !v.answer;
+  $("#d-caption").value = v.caption;
+  $("#d-download").href = v.video;
+  $("#d-download").setAttribute("download", `fragle-${v.id}.mp4`);
+  $("#d-posted").textContent = v.posted ? "Mark as not posted" : "Mark as posted";
+  const vid = $("#d-video");
+  vid.poster = v.poster;
+  vid.src = v.video;
+  $("#detail").showModal();
+}
+
+function closeDetail() {
+  const vid = $("#d-video");
+  vid.pause();
+  vid.removeAttribute("src");
+  vid.load();
+  $("#detail").close();
+  current = null;
+}
+
+/* ---------- events ---------- */
+$("#composer").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const idea = $("#idea").value.trim();
+  const count = +new FormData(e.target).get("count");
+  $("#go").disabled = true;
+  try {
+    await api("/api/generate", { idea, count });
+    $("#idea").value = "";
+    toast(`Making ${count} video${count > 1 ? "s" : ""}. You can keep working.`);
+    if (filter === "posted") setFilter("all");
+    await refresh();
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    renderChecks();
+  }
+});
+
+function setFilter(f) {
+  filter = f;
+  document.querySelectorAll(".filters button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.f === f)));
+  render();
+}
+document.querySelector(".filters").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (b) setFilter(b.dataset.f);
+});
+
+$("#grid").addEventListener("click", async (e) => {
+  const d = e.target.closest("[data-dismiss]");
+  if (d) { await api(`/api/jobs/${d.dataset.dismiss}/dismiss`, {}).catch(() => {}); return refresh(); }
+  const c = e.target.closest(".card[data-id]");
+  if (c) openDetail(c.dataset.id);
+});
+
+$("#d-close").addEventListener("click", closeDetail);
+$("#detail").addEventListener("cancel", (e) => { e.preventDefault(); closeDetail(); });
+$("#detail").addEventListener("click", (e) => { if (e.target === e.currentTarget) closeDetail(); });
+
+$("#d-answer").addEventListener("click", (e) => {
+  const open = e.currentTarget.getAttribute("aria-expanded") === "true";
+  e.currentTarget.setAttribute("aria-expanded", String(!open));
+  e.currentTarget.textContent = open ? "Show answer" : current.answer;
+});
+
+$("#d-copy").addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText(current.caption);
+  } catch {
+    const t = $("#d-caption");
+    t.select();
+    document.execCommand("copy");
+  }
+  toast("Caption copied");
+});
+
+$("#d-posted").addEventListener("click", async () => {
+  const v = current;
+  try {
+    await api(`/api/videos/${v.id}/posted`, { posted: !v.posted });
+    v.posted = !v.posted;
+    $("#d-posted").textContent = v.posted ? "Mark as not posted" : "Mark as posted";
+    toast(v.posted ? "Marked as posted" : "Moved back to To post");
+    refresh();
+  } catch (err) { toast(err.message); }
+});
+
+$("#d-folder").addEventListener("click", () => api(`/api/videos/${current.id}/reveal-folder`, {}).catch((err) => toast(err.message)));
+
+$("#d-delete").addEventListener("click", async () => {
+  if (!confirm("Delete this video? It goes to the trash folder inside Fragle Studio.")) return;
+  try {
+    await api(`/api/videos/${current.id}/delete`, {});
+    closeDetail();
+    toast("Video deleted");
+    refresh();
+  } catch (err) { toast(err.message); }
+});
+
+/* ---------- polling ---------- */
+async function refresh() {
+  try {
+    const s = await api("/api/state");
+    const sig = JSON.stringify(s);
+    if (sig !== refresh.last || !loaded) {
+      refresh.last = sig;
+      state = s;
+      loaded = true;
+      render();
+    }
+  } catch {
+    if (!loaded) { loaded = true; render(); }
+    toast("Can't reach Fragle Studio. Is the black window still open?");
+  }
+}
+
+function loop() {
+  const busy = state.jobs.some((j) => ["queued", "writing", "rendering"].includes(j.status));
+  setTimeout(() => refresh().then(loop), busy ? 1500 : 6000);
+}
+
+render();
+refresh().then(loop);

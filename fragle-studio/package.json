@@ -1,0 +1,6 @@
+{
+  "name": "fragle-studio",
+  "private": true,
+  "description": "Renders Fragle Reels (headless browser screenshots).",
+  "dependencies": { "playwright": "1.49.1" }
+}
