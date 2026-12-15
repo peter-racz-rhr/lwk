@@ -3,7 +3,7 @@
 Run:  python server.py      (or double-click start.bat)  ->  http://127.0.0.1:8790
 Everything stays on this computer. New ideas come from the Claude Code you're logged into.
 """
-import html, json, random, mimetypes, urllib.request, os, re, shutil, subprocess, sys, threading, time, traceback, uuid, webbrowser
+import hmac, html, json, secrets, socket, random, mimetypes, urllib.request, os, re, shutil, subprocess, sys, threading, time, traceback, uuid, webbrowser
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from urllib.parse import unquote, urlparse
 
@@ -383,6 +383,70 @@ def refresh_posters():
             traceback.print_exc()
 
 
+# ---------- phone access ----------
+# A second listener on the home network, so the dashboard opens on a phone. Every request needs the
+# secret key (from the QR code); the key is kept in a cookie on the phone after the first visit.
+PHONE_PORT = PORT + 2
+PHONE_FILE = os.path.join(ROOT, "phone.json")
+phone = {"srv": None, "error": None}
+
+
+def phone_cfg():
+    try:
+        with open(PHONE_FILE, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def phone_save(cfg):
+    with open(PHONE_FILE, "w", encoding="utf-8") as f:
+        json.dump(cfg, f)
+
+
+def lan_ip():
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("10.255.255.255", 1))  # picks the network card used for the home network; sends nothing
+        return s.getsockname()[0]
+    except OSError:
+        return None
+    finally:
+        s.close()
+
+
+def phone_start():
+    if phone["srv"]:
+        return
+    try:
+        srv = ThreadingHTTPServer(("0.0.0.0", PHONE_PORT), Handler)
+    except OSError as e:
+        phone["error"] = f"Couldn't open port {PHONE_PORT}: {e}"
+        return
+    srv.phone = True
+    phone["srv"], phone["error"] = srv, None
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+
+def phone_stop():
+    srv, phone["srv"] = phone["srv"], None
+    if srv:
+        srv.shutdown()
+        srv.server_close()
+
+
+def phone_public():
+    cfg, ip = phone_cfg(), lan_ip()
+    on = bool(cfg.get("on")) and phone["srv"] is not None
+    return {"on": on, "ip": ip, "port": PHONE_PORT, "error": phone["error"] if cfg.get("on") else None,
+            "url": f"http://{ip}:{PHONE_PORT}/?k={cfg['token']}" if on and ip else None}
+
+
+PHONE_LOCKED = """<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Fragle Studio</title>
+<body style="margin:0;min-height:100vh;display:grid;place-items:center;background:#0d0d0c;color:#ecebe6;font:16px system-ui;text-align:center;padding:24px">
+<div><h1 style="font-weight:500">Fragle Studio</h1><p>Scan the QR code in Fragle Studio on your PC<br>(side menu &rarr; <b>Open on phone</b>).</p></div>"""
+
+
 # ---------- http ----------
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *a, **k):
@@ -412,10 +476,81 @@ class Handler(SimpleHTTPRequestHandler):
     def allowed_origin(self):
         # Only this page may change things (stops other websites from poking the local server).
         origin = self.headers.get("Origin")
+        if self.is_phone():
+            return origin in (None, f"http://{self.headers.get('Host', '')}")
         return origin in (None, f"http://127.0.0.1:{PORT}", f"http://localhost:{PORT}")
 
+    def is_phone(self):
+        return getattr(self.server, "phone", False)
+
+    def phone_gate(self):
+        """Phone listener only: True when the request carries the key. Otherwise answers it (login or locked page)."""
+        token = phone_cfg().get("token") or ""
+        cookies = dict(c.strip().split("=", 1) for c in (self.headers.get("Cookie") or "").split(";") if "=" in c)
+        if token and hmac.compare_digest(cookies.get("fs", ""), token):
+            return True
+        u = urlparse(self.path)
+        k = dict(q.split("=", 1) for q in u.query.split("&") if "=" in q).get("k", "")
+        if token and u.path == "/" and hmac.compare_digest(k, token):
+            self.send_response(302)
+            self.send_header("Set-Cookie", f"fs={token}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax")
+            self.send_header("Location", "/")
+            self.end_headers()
+            return False
+        body = PHONE_LOCKED.encode()
+        self.send_response(401)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+        return False
+
+    def send_video(self, fpath):
+        """Serves an mp4 with byte ranges (iPhone Safari won't play a video without them)."""
+        size = os.path.getsize(fpath)
+        start, end, code = 0, size - 1, 200
+        m = re.fullmatch(r"bytes=(\d*)-(\d*)", (self.headers.get("Range") or "").strip())
+        if m and (m.group(1) or m.group(2)):
+            if m.group(1):
+                start = int(m.group(1))
+                end = min(int(m.group(2)), size - 1) if m.group(2) else size - 1
+            else:
+                start = max(0, size - int(m.group(2)))
+            if start > end:
+                self.send_response(416)
+                self.send_header("Content-Range", f"bytes */{size}")
+                self.end_headers()
+                return
+            code = 206
+        self.send_response(code)
+        self.send_header("Content-Type", "video/mp4")
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(end - start + 1))
+        if code == 206:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        self.end_headers()
+        try:
+            with open(fpath, "rb") as f:
+                f.seek(start)
+                left = end - start + 1
+                while left > 0:
+                    chunk = f.read(min(1 << 16, left))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    left -= len(chunk)
+        except (ConnectionError, OSError):
+            pass
+
     def do_GET(self):
+        if self.is_phone() and not self.phone_gate():
+            return
         path = urlparse(self.path).path
+        if path == "/api/phone":
+            return self.send_json(phone_public() if not self.is_phone() else {"error": "forbidden"}, 200 if not self.is_phone() else 403)
+        mv = re.fullmatch(r"/library/([\w-]+)/video\.mp4", path)
+        if mv and os.path.isfile(os.path.join(LIB, mv.group(1), "video.mp4")):
+            return self.send_video(os.path.join(LIB, mv.group(1), "video.mp4"))
         if path == "/" or path == "/index.html":
             self.path = "/ui/index.html"
             return super().do_GET()
@@ -439,9 +574,25 @@ class Handler(SimpleHTTPRequestHandler):
         return super().do_GET()
 
     def do_POST(self):
+        if self.is_phone() and not self.phone_gate():
+            return
         if not self.allowed_origin():
             return self.send_json({"error": "forbidden"}, 403)
         path = urlparse(self.path).path
+        if self.is_phone() and (path in ("/api/quit", "/api/update") or path.startswith("/api/phone") or path.endswith("/reveal-folder")):
+            return self.send_json({"error": "Do this on the PC."}, 403)
+        if path in ("/api/phone/on", "/api/phone/off", "/api/phone/reset"):
+            cfg = phone_cfg()
+            if path == "/api/phone/off":
+                cfg["on"] = False
+                phone_stop()
+            else:
+                if path == "/api/phone/reset" or not cfg.get("token"):
+                    cfg["token"] = secrets.token_urlsafe(18)
+                cfg["on"] = True
+                phone_start()
+            phone_save(cfg)
+            return self.send_json(phone_public())
         try:
             if path == "/api/generate":
                 b = self.body()
@@ -634,11 +785,14 @@ def main():
     threading.Thread(target=installer.make_shortcut, daemon=True).start()
     threading.Thread(target=auto_update, daemon=True).start()
     threading.Thread(target=stats_loop, daemon=True).start()
+    if phone_cfg().get("on"):
+        phone_start()
     print(f"Fragle Studio is running at {url}  (close this window to stop it)")
     if "--no-browser" not in sys.argv:
         threading.Timer(.8, lambda: webbrowser.open(url)).start()
     srv.serve_forever()
     if RESTART:
+        phone_stop()
         srv.server_close()
         subprocess.Popen([sys.executable, os.path.join(ROOT, "server.py"), "--no-browser", "--restarted"], cwd=ROOT)
 

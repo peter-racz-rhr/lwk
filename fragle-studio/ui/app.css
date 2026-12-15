@@ -362,6 +362,16 @@ textarea { width: 100%; resize: vertical; background: var(--bg); border: 1px sol
 .toast { position: fixed; left: 50%; bottom: 24px; transform: translate(-50%, 20px); opacity: 0; pointer-events: none; background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: 8px; font-weight: 500; font-size: 14px; transition: opacity .2s, transform .2s; max-width: calc(100vw - 32px); z-index: 60; }
 .toast.on { opacity: 1; transform: translate(-50%, 0); }
 
+.ig-btn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; flex: none; }
+#phone { width: min(420px, calc(100vw - 32px)); }
+#phone-off, #phone-onbox { display: flex; flex-direction: column; gap: 10px; }
+#phone-off[hidden], #phone-onbox[hidden] { display: none; }
+.qr { background: #fff; border-radius: 12px; padding: 10px; width: 240px; align-self: center; }
+.qr svg { display: block; width: 100%; height: auto; }
+.phone-url { margin: 0; text-align: center; font-size: 13px; color: var(--muted); word-break: break-all; }
+.small { font-size: 12px; margin: 0; }
+body.remote #phone-open, body.remote #quit, body.remote #upd, body.remote #d-folder { display: none !important; }
+
 /* ===== responsive ===== */
 @media (max-width: 1180px) {
   .ov-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -376,7 +386,7 @@ textarea { width: 100%; resize: vertical; background: var(--bg); border: 1px sol
   .nav { flex-direction: row; }
   .nav button { height: 38px; padding: 0 10px; gap: 6px; font-size: 14px; }
   .nav-foot { margin: 0 0 0 auto; flex-direction: row; }
-  #ig-label { display: none; }
+  #ig-label, #phone-label { display: none; }
   main { padding: 18px 16px 48px; }
   .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ov-grid { grid-template-columns: minmax(0, 1fr); }

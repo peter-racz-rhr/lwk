@@ -885,3 +885,30 @@ setPage(start);
 render();
 loadStats();
 refresh().then(loop);
+
+// ---------- open on phone ----------
+const REMOTE = !["127.0.0.1", "localhost"].includes(location.hostname);
+if (REMOTE) document.body.classList.add("remote");
+function renderPhone(st) {
+  $("#phone-off").hidden = st.on;
+  $("#phone-onbox").hidden = !st.on;
+  $("#phone-err").textContent = st.error || (st.on && !st.url ? "This PC isn't on a network right now." : "");
+  if (st.on && st.url) {
+    const q = qrcode(0, "M");
+    q.addData(st.url);
+    q.make();
+    $("#phone-qr").innerHTML = q.createSvgTag({ cellSize: 6, margin: 3, scalable: true });
+    $("#phone-url").textContent = st.url.split("?")[0];
+    $("#phone-copy").onclick = () => navigator.clipboard.writeText(st.url).then(() => toast("Link copied (it has your key, keep it private)"));
+  }
+}
+async function phoneDo(path) {
+  $("#phone-err").textContent = "";
+  try { renderPhone(await api(path, path === "/api/phone" ? undefined : {})); } catch (err) { $("#phone-err").textContent = err.message; }
+}
+$("#phone-open").addEventListener("click", () => { $("#phone").showModal(); phoneDo("/api/phone"); });
+$("#phone-close").addEventListener("click", () => $("#phone").close());
+$("#phone-on").addEventListener("click", () => phoneDo("/api/phone/on"));
+$("#phone-offbtn").addEventListener("click", () => phoneDo("/api/phone/off"));
+$("#phone-reset").addEventListener("click", () => { if (confirm("Log out every phone? You'll need to scan the new QR code again.")) phoneDo("/api/phone/reset"); });
+if (REMOTE) $("#po-sub").textContent = "Tap a video to set its time, or use Auto-fill.";
