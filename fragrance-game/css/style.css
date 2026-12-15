@@ -462,8 +462,10 @@ figcaption:has(.bottle__name:empty) { display: none; }
    the search box and its suggestions all stay in view. */
 @media (max-width: 759px) {
   .kb .guess-block, .kb .facts, .kb .notes-count { display: none !important; }
-  .kb .board { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; grid-template-areas: "notes" "ask"; }
-  .kb .bottle { display: none; }
+  /* Keyboard open: keep a smaller bottle on top so the picture stays in view while typing. */
+  .kb .board { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; grid-template-areas: "bottle" "notes" "ask"; }
+  .kb .bottle { --bw: clamp(56px, calc(var(--app-h, 100dvh) * 0.2), 120px); }
+  .kb #notes { overflow-y: auto; }
   .kb .app .top h1, .kb.app .top h1 { font-size: 26px; }
   .kb .theme { width: 32px; height: 32px; }
   .kb .listbox { max-height: min(34dvh, 232px); }

@@ -458,9 +458,13 @@
         if (over()) root.classList.add("tight-bottle"); // last resort: a smaller bottle
         return;
       }
+      // Growing must not split a note mid-word ("patchou-li"): check every visible bar's longest word.
+      const splits = () => [...notes.querySelectorAll(".bar:not(.bar--hidden)")].some((b) => {
+        b.style.overflowWrap = "normal"; b.style.hyphens = "manual"; const wide = b.scrollWidth > b.clientWidth + 0.5; b.style.overflowWrap = b.style.hyphens = ""; return wide;
+      });
       for (let level = 1; level <= 2; level++) {
         notes.classList.add("grow-" + level);
-        if (over()) { notes.classList.remove("grow-" + level); break; }
+        if (over() || splits()) { notes.classList.remove("grow-" + level); break; }
         notes.classList.remove("grow-" + (level - 1));
       }
       return;
