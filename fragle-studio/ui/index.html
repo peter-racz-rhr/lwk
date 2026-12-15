@@ -10,7 +10,7 @@
 <body>
 <header class="top">
   <div class="brand"><span class="bars" aria-hidden="true"><i></i><i></i><i></i></span><h1>Fragle <em>Studio</em></h1></div>
-  <div class="top-r"><p class="counts" id="counts" aria-live="polite"></p><button class="quit" id="quit">Quit</button></div>
+  <div class="top-r"><p class="counts" id="counts" aria-live="polite"></p><button class="ig-btn" id="ig-open"><span class="dot" id="ig-dot"></span>Instagram</button><button class="quit" id="quit">Quit</button></div>
 </header>
 
 <main>
@@ -50,6 +50,8 @@
       <button class="answer" id="d-answer" aria-expanded="false">Show answer</button>
       <label class="lbl" for="d-caption">Caption</label>
       <textarea id="d-caption" readonly rows="7"></textarea>
+      <button class="ig-post" id="d-ig"></button>
+      <p class="ig-status" id="d-ig-status" aria-live="polite"></p>
       <div class="row">
         <button class="primary" id="d-copy">Copy caption</button>
         <a class="btn" id="d-download" download>Download</a>
@@ -59,6 +61,33 @@
         <button class="btn" id="d-folder">Show in folder</button>
       </div>
       <button class="danger" id="d-delete">Delete video</button>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="ig" aria-labelledby="ig-title">
+  <div class="ig-wrap">
+    <div class="d-head"><h2 id="ig-title">Instagram</h2><button class="x" id="ig-close" aria-label="Close">×</button></div>
+    <form id="ig-connect" autocomplete="off">
+      <p class="muted">Paste the token from Meta. It stays on this computer.</p>
+      <label class="lbl" for="ig-token">Access token</label>
+      <input id="ig-token" type="password" required placeholder="IGAA… or EAA…" spellcheck="false">
+      <label class="lbl" for="ig-account">Instagram account ID <span class="muted">(optional)</span></label>
+      <input id="ig-account" inputmode="numeric" placeholder="17841…" spellcheck="false">
+      <button class="primary" id="ig-connect-btn" type="submit">Connect</button>
+      <p class="su-err" id="ig-err" aria-live="polite"></p>
+    </form>
+    <div id="ig-on" hidden>
+      <p class="ig-who">Connected as <b id="ig-user"></b></p>
+      <label class="switch"><input type="checkbox" id="ig-auto"><span></span>Post automatically</label>
+      <div class="count" role="radiogroup" aria-label="Posts per day" id="ig-per">
+        <label><input type="radio" name="per" value="1"><span>1</span></label>
+        <label><input type="radio" name="per" value="2"><span>2</span></label>
+        <label><input type="radio" name="per" value="3"><span>3</span></label>
+      </div>
+      <p class="muted" id="ig-next"></p>
+      <p class="su-err" id="ig-last"></p>
+      <button class="danger" id="ig-disconnect">Disconnect</button>
     </div>
   </div>
 </dialog>

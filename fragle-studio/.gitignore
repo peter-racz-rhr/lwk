@@ -6,3 +6,8 @@ __pycache__/
 *.pyc
 studio.log
 dist/
+instagram.json
+library/*
+!library/_img/
+library/_img/*
+!library/_img/.gitkeep

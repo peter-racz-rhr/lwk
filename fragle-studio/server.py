@@ -9,7 +9,7 @@ from urllib.parse import unquote, urlparse
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, ROOT)
-from pipeline import ideas, installer, video  # noqa: E402
+from pipeline import ideas, installer, instagram, video  # noqa: E402
 
 if sys.platform.startswith("win"):
     # No black console windows popping up for ffmpeg/node while the app works.
@@ -58,6 +58,7 @@ def list_videos():
             "answer": r.get("answer", ""),
             "notes": [n for n in r.get("notes", []) if isinstance(n, list) and len(n) == 3],
             "posted": bool(r.get("posted")),
+            "permalink": r.get("permalink"),
             "created": r.get("created", 0),
             "video": f"/library/{name}/video.mp4",
             "poster": f"/library/{name}/poster.jpg",
@@ -193,6 +194,70 @@ def worker():
             run_job(job)
 
 
+# ---------- instagram ----------
+posting = {}  # video id -> {"step": ..., "error": ...}
+post_lock = threading.Lock()
+
+
+def ig_public():
+    cfg = instagram.load()
+    return {"connected": bool(cfg.get("token")), "username": cfg.get("username"), "auto": bool(cfg.get("auto")),
+            "per_day": int(cfg.get("per_day", 1)), "next": instagram.next_slot(cfg) if cfg.get("auto") else None,
+            "last_error": cfg.get("last_error")}
+
+
+def publish(vid):
+    """Posts one video. Runs one at a time."""
+    with post_lock:
+        rj = os.path.join(LIB, vid, "reel.json")
+        with open(rj, encoding="utf-8") as f:
+            r = json.load(f)
+        if r.get("posted"):
+            posting.pop(vid, None)
+            return
+        posting[vid] = {"step": "Starting", "error": None}
+        try:
+            def progress(step):
+                posting[vid]["step"] = step
+            media_id, link = instagram.publish_reel(os.path.join(LIB, vid, "video.mp4"), r.get("caption", ""), progress)
+            update_reel(vid, posted=True, media_id=media_id, permalink=link, posted_at=time.time())
+            posting.pop(vid, None)
+            return True
+        except Exception as e:
+            traceback.print_exc()
+            posting[vid] = {"step": "Failed", "error": str(e)}
+            return False
+
+
+def next_unposted():
+    for v in list_videos():
+        if not v["posted"] and v["id"] not in posting:
+            return v["id"]
+    return None
+
+
+def autoposter():
+    while True:
+        try:
+            cfg = instagram.load()
+            slot = instagram.due_slot(cfg)
+            if slot:
+                vid = next_unposted()
+                cfg = instagram.load()
+                cfg["done_slots"] = (cfg.get("done_slots", []) + [slot])[-60:]
+                if vid:
+                    ok = publish(vid)
+                    cfg = instagram.load()
+                    cfg["done_slots"] = (cfg.get("done_slots", []) + [slot])[-60:]
+                    cfg["last_error"] = None if ok else (posting.get(vid) or {}).get("error")
+                else:
+                    cfg["last_error"] = "Nothing left to post. Generate more videos."
+                instagram.save(cfg)
+        except Exception:
+            traceback.print_exc()
+        time.sleep(30)
+
+
 # ---------- http ----------
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *a, **k):
@@ -227,7 +292,8 @@ class Handler(SimpleHTTPRequestHandler):
         if path == "/api/state":
             with lock:
                 js = [dict(j) for j in jobs[-20:]]
-            return self.send_json({"videos": list_videos(), "jobs": js, "checks": checks(), "setup": installer.state})
+            return self.send_json({"videos": list_videos(), "jobs": js, "checks": checks(), "setup": installer.state,
+                                   "ig": ig_public(), "posting": posting})
         top = path.strip("/").split("/")[0]
         if top not in ("ui", "library", "pipeline", "work"):
             return self.send_error(404)
@@ -250,10 +316,42 @@ class Handler(SimpleHTTPRequestHandler):
                     threading.Thread(target=installer.run_setup, daemon=True).start()
                     installer.state["running"] = True
                 return self.send_json({"ok": True})
+            if path == "/api/instagram/connect":
+                b = self.body()
+                try:
+                    name = instagram.connect(str(b.get("token", "")), str(b.get("account_id", "")))
+                except instagram.IGError as e:
+                    return self.send_json({"error": str(e)}, 400)
+                return self.send_json({"ok": True, "username": name})
+            if path == "/api/instagram/disconnect":
+                instagram.disconnect()
+                return self.send_json({"ok": True})
+            if path == "/api/instagram/settings":
+                b = self.body()
+                cfg = instagram.load()
+                if "auto" in b:
+                    cfg["auto"] = bool(b["auto"])
+                if "per_day" in b:
+                    cfg["per_day"] = max(1, min(3, int(b["per_day"])))
+                if cfg.get("auto"):  # don't fire a slot that passed before auto-post was switched on
+                    today = time.strftime("%Y-%m-%d")
+                    now = time.strftime("%H:%M")
+                    for slot in instagram.SLOTS[cfg.get("per_day", 1)]:
+                        if slot <= now:
+                            cfg.setdefault("done_slots", []).append(f"{today} {slot}")
+                instagram.save(cfg)
+                return self.send_json({"ok": True})
             if path == "/api/quit":
                 self.send_json({"ok": True})
                 threading.Timer(.3, lambda: os._exit(0)).start()
                 return
+            m = re.fullmatch(r"/api/videos/([\w-]+)/publish", path)
+            if m and os.path.isdir(os.path.join(LIB, m.group(1))):
+                if not instagram.load().get("token"):
+                    return self.send_json({"error": "Connect Instagram first."}, 400)
+                posting[m.group(1)] = {"step": "Waiting", "error": None}
+                threading.Thread(target=publish, args=(m.group(1),), daemon=True).start()
+                return self.send_json({"ok": True})
             m = re.fullmatch(r"/api/videos/([\w-]+)/(posted|delete|reveal-folder)", path)
             if m:
                 vid, action = m.group(1), m.group(2)
@@ -301,6 +399,7 @@ def main():
         return
     installer.refresh_path()
     threading.Thread(target=worker, daemon=True).start()
+    threading.Thread(target=autoposter, daemon=True).start()
     threading.Thread(target=installer.make_shortcut, daemon=True).start()
     print(f"Fragle Studio is running at {url}  (close this window to stop it)")
     if "--no-browser" not in sys.argv:

@@ -21,7 +21,11 @@ def main():
             if f.startswith(("installer/", "library/")) or f.endswith((".bat",)):
                 continue
             z.write(os.path.join(ROOT, f), f)
-        z.writestr("library/_img/.gitkeep", "")
+        lib = os.path.join(ROOT, "library")  # the finished videos ship inside the installer
+        for d, _, names in os.walk(lib):
+            for n in names:
+                full = os.path.join(d, n)
+                z.write(full, os.path.relpath(full, ROOT).replace(os.sep, "/"), zipfile.ZIP_STORED if n.endswith(".mp4") else zipfile.ZIP_DEFLATED)
     b64 = base64.encodebytes(buf.getvalue()).decode().replace("\n", "\r\n")
     with open(os.path.join(HERE, "setup.ps1"), encoding="utf-8") as f:
         ps = f.read().replace("\r\n", "\n").replace("\n", "\r\n")

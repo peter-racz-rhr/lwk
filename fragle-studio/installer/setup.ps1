@@ -39,7 +39,19 @@ try {
     $b64 = ($raw -split ('#ZIP' + '-DATA#'))[1]
     $zip = Join-Path $Tmp 'app.zip'
     [IO.File]::WriteAllBytes($zip, [Convert]::FromBase64String(($b64 -replace '\s', '')))
-    Expand-Archive -LiteralPath $zip -DestinationPath $App -Force   # keeps library\ (your videos)
+    $stage = Join-Path $Tmp 'app'
+    Expand-Zip $zip $stage
+    # app code: replaced; videos: only ones you don't have yet are added (keeps your 'posted' marks)
+    & robocopy $stage $App /E /XD (Join-Path $stage 'library') /NFL /NDL /NJH /NJS /NP | Out-Null
+    if ($LASTEXITCODE -ge 8) { throw 'Could not copy the app files.' }
+    New-Item -ItemType Directory -Force -Path (Join-Path $App 'library') | Out-Null
+    Get-ChildItem -Directory (Join-Path $stage 'library') | ForEach-Object {
+        $dest = Join-Path (Join-Path $App 'library') $_.Name
+        if (-not (Test-Path (Join-Path $dest 'reel.json')) -or $_.Name -eq '_img') {
+            & robocopy $_.FullName $dest /E /NFL /NDL /NJH /NJS /NP | Out-Null
+        }
+    }
+    $global:LASTEXITCODE = 0
 
     # 2. Python (private copy, managed by uv)
     Step 'Installing Python'

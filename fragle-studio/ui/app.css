@@ -210,3 +210,32 @@ textarea {
 .su-row .bars { flex: none; width: 24px; }
 .su-row .primary { flex: none; }
 .su-err { color: #f39a86; font-size: 13px; }
+
+.ig-btn { display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 12px; border-radius: 99px; border: 1px solid var(--line-strong); background: transparent; font-size: 13px; font-weight: 500; }
+.ig-btn:hover { background: var(--panel); }
+.ig-btn .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); }
+.ig-btn .dot.on { background: var(--mint); }
+.ig-btn .dot.auto { background: var(--mint); box-shadow: 0 0 0 3px #7fb7a433; }
+#ig { width: min(440px, calc(100vw - 32px)); }
+.ig-wrap { padding: 18px 20px 20px; display: flex; flex-direction: column; gap: 10px; }
+.ig-wrap h2 { margin: 0; font: 400 28px/1 "Instrument Serif", serif; }
+.ig-wrap form, #ig-on { display: flex; flex-direction: column; gap: 10px; }
+.ig-wrap input:not([type]), .ig-wrap input[type=password] { height: 42px; padding: 0 12px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; font-size: 14px; }
+.muted { color: var(--muted); font-size: 13px; margin: 0; }
+.ig-who { margin: 0; }
+.switch { display: flex; align-items: center; gap: 10px; cursor: pointer; font-weight: 500; }
+.switch input { position: absolute; opacity: 0; }
+.switch span { width: 38px; height: 22px; border-radius: 99px; background: var(--line-strong); position: relative; transition: background .2s; flex: none; }
+.switch span::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: var(--text); transition: transform .2s; }
+.switch input:checked + span { background: var(--mint); }
+.switch input:checked + span::after { transform: translateX(16px); }
+.switch input:focus-visible + span { box-shadow: var(--focus); }
+#ig-per { align-self: flex-start; }
+.ig-post { height: 40px; border-radius: 8px; border: 0; font-weight: 600; font-size: 14px; color: #fff;
+  background: linear-gradient(90deg, #f58529, #dd2a7b 55%, #8134af); }
+.ig-post:disabled { opacity: .45; cursor: not-allowed; }
+.ig-status { margin: -4px 0 0; font-size: 13px; color: var(--muted); min-height: 0; }
+.ig-status:empty { display: none; }
+.ig-status a { color: var(--text); }
+.tag.posting { background: #dd2a7b; color: #fff; }
+[hidden] { display: none !important; }

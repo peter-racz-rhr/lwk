@@ -64,7 +64,7 @@ function videoCard(v) {
   return `<button class="card" data-id="${esc(v.id)}" aria-label="Open video ${esc(n)}: ${esc(v.hook)}">
     <div class="thumb">
       <img src="${esc(v.poster)}" alt="" loading="lazy">
-      ${v.posted ? `<span class="tag posted">Posted</span>` : ""}
+      ${v.posted ? `<span class="tag posted">Posted</span>` : (state.posting || {})[v.id] && !(state.posting[v.id].error) ? `<span class="tag posting">Posting…</span>` : ""}
     </div>
     <div class="meta"><span class="num">#${esc(n)}</span><p>${esc(v.hook)}</p></div>
   </button>`;
@@ -92,6 +92,14 @@ function render() {
   empty.textContent = all.length === 0 ? "No videos yet. Type an idea above (or don't) and press Generate."
     : filter === "posted" ? "Nothing marked as posted yet." : "Everything is posted. Make some more.";
 
+  const ig = state.ig || {};
+  $("#ig-dot").className = "dot" + (ig.connected ? (ig.auto ? " auto" : " on") : "");
+  $("#ig-open").title = ig.connected ? `Connected as @${ig.username}${ig.auto ? " · auto-posting" : ""}` : "Not connected";
+  if ($("#ig").open) renderIG();
+  if (current) {
+    current = state.videos.find((x) => x.id === current.id) || current;
+    renderDetailIG();
+  }
   const busy = state.jobs.some((j) => ["queued", "writing", "rendering"].includes(j.status));
   document.querySelector(".brand .bars").classList.toggle("busy", busy);
   renderChecks();
@@ -143,10 +151,28 @@ function openDetail(id) {
   $("#d-download").href = v.video;
   $("#d-download").setAttribute("download", `fragle-${v.id}.mp4`);
   $("#d-posted").textContent = v.posted ? "Mark as not posted" : "Mark as posted";
+  renderDetailIG();
   const vid = $("#d-video");
   vid.poster = v.poster;
   vid.src = v.video;
   $("#detail").showModal();
+}
+
+function renderDetailIG() {
+  const v = current, ig = state.ig || {}, p = (state.posting || {})[v.id], btn = $("#d-ig"), st = $("#d-ig-status");
+  if (v.posted) {
+    btn.textContent = "Posted on Instagram";
+    btn.disabled = true;
+    st.innerHTML = v.permalink ? `<a href="${esc(v.permalink)}" target="_blank" rel="noopener">Open the post ↗</a>` : "";
+  } else if (p && !p.error) {
+    btn.textContent = "Posting…";
+    btn.disabled = true;
+    st.textContent = p.step + " (this can take a minute or two)";
+  } else {
+    btn.textContent = ig.connected ? "Post to Instagram now" : "Connect Instagram to post";
+    btn.disabled = false;
+    st.textContent = p && p.error ? `Didn't post: ${p.error}` : "";
+  }
 }
 
 function closeDetail() {
@@ -157,6 +183,72 @@ function closeDetail() {
   $("#detail").close();
   current = null;
 }
+
+/* ---------- instagram ---------- */
+function renderIG() {
+  const ig = state.ig || {};
+  $("#ig-connect").hidden = !!ig.connected;
+  $("#ig-on").hidden = !ig.connected;
+  if (!ig.connected) return;
+  $("#ig-user").textContent = "@" + ig.username;
+  $("#ig-auto").checked = ig.auto;
+  document.querySelectorAll("#ig-per input").forEach((r) => { r.checked = +r.value === ig.per_day; });
+  const nxt = ig.next ? new Date(ig.next.replace(" ", "T")) : null;
+  const left = state.videos.filter((v) => !v.posted).length;
+  $("#ig-next").textContent = !ig.auto ? "Auto-posting is off. You can still post any video from its page."
+    : nxt ? `Next post: ${nxt.toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })} · ${left} video${left === 1 ? "" : "s"} waiting. Keep the app open.`
+    : "";
+  $("#ig-last").textContent = ig.last_error ? "Last auto-post: " + ig.last_error : "";
+}
+
+$("#ig-open").addEventListener("click", () => { renderIG(); $("#ig").showModal(); });
+$("#ig-close").addEventListener("click", () => $("#ig").close());
+$("#ig").addEventListener("click", (e) => { if (e.target === e.currentTarget) e.currentTarget.close(); });
+
+$("#ig-connect").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const btn = $("#ig-connect-btn");
+  btn.disabled = true;
+  btn.textContent = "Checking…";
+  $("#ig-err").textContent = "";
+  try {
+    const r = await api("/api/instagram/connect", { token: $("#ig-token").value, account_id: $("#ig-account").value });
+    $("#ig-token").value = "";
+    toast(`Connected as @${r.username}`);
+    await refresh();
+    renderIG();
+  } catch (err) {
+    $("#ig-err").textContent = err.message;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Connect";
+  }
+});
+
+async function igSettings(body) {
+  try { await api("/api/instagram/settings", body); await refresh(); renderIG(); } catch (err) { toast(err.message); }
+}
+$("#ig-auto").addEventListener("change", (e) => {
+  igSettings({ auto: e.target.checked });
+  toast(e.target.checked ? "Auto-posting on" : "Auto-posting off");
+});
+$("#ig-per").addEventListener("change", (e) => igSettings({ per_day: +e.target.value }));
+$("#ig-disconnect").addEventListener("click", async () => {
+  if (!confirm("Disconnect Instagram? The token is removed from this computer.")) return;
+  await api("/api/instagram/disconnect", {}).catch(() => {});
+  await refresh();
+  renderIG();
+});
+
+$("#d-ig").addEventListener("click", async () => {
+  if (!(state.ig || {}).connected) { renderIG(); $("#ig").showModal(); return; }
+  if (!confirm("Post this Reel to Instagram now, with its caption?")) return;
+  try {
+    await api(`/api/videos/${current.id}/publish`, {});
+    toast("Posting to Instagram…");
+    await refresh();
+  } catch (err) { toast(err.message); }
+});
 
 /* ---------- events ---------- */
 $("#composer").addEventListener("submit", async (e) => {
@@ -262,7 +354,8 @@ async function refresh() {
 }
 
 function loop() {
-  const busy = state.jobs.some((j) => ["queued", "writing", "rendering"].includes(j.status)) || (state.setup || {}).running;
+  const busy = state.jobs.some((j) => ["queued", "writing", "rendering"].includes(j.status)) || (state.setup || {}).running
+    || Object.values(state.posting || {}).some((p) => !p.error);
   setTimeout(() => refresh().then(loop), busy ? 1500 : 6000);
 }
 
