@@ -10,7 +10,16 @@ PERFUMES = os.path.join(ROOT, "pipeline", "perfumes.json")
 
 
 def claude_path():
-    return shutil.which("claude")
+    found = shutil.which("claude")
+    if found:
+        return found
+    home = os.path.expanduser("~")
+    for c in [os.path.join(home, ".local", "bin", "claude.exe"), os.path.join(home, ".local", "bin", "claude"),
+              os.path.join(os.environ.get("APPDATA", ""), "npm", "claude.cmd"), os.path.join(home, ".claude", "local", "claude.exe"),
+              os.path.join(home, ".claude", "local", "claude")]:
+        if os.path.isfile(c):
+            return c
+    return None
 
 
 def load_perfumes():

@@ -13,13 +13,15 @@ def refresh_path():
         return
     local = os.environ.get("LOCALAPPDATA", "")
     extra = glob.glob(os.path.join(local, "Microsoft", "WinGet", "Packages", "Gyan.FFmpeg*", "*", "bin"))
+    tools = os.path.join(os.path.dirname(ROOT), "tools")  # portable tools from "Fragle Studio Setup.cmd"
+    extra = [os.path.join(tools, "node"), os.path.join(tools, "ffmpeg", "bin")] + extra
     extra += [os.path.join(local, "Microsoft", "WinGet", "Links"),
               os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"), "nodejs"),
               os.path.join(os.environ.get("APPDATA", ""), "npm")]
     parts = os.environ.get("PATH", "").split(os.pathsep)
-    for p in extra:
+    for p in reversed(extra):
         if os.path.isdir(p) and p not in parts:
-            parts.append(p)
+            parts.insert(0, p)
     os.environ["PATH"] = os.pathsep.join(parts)
 
 

@@ -119,13 +119,16 @@ def build(reel, port, progress=lambda step, pct=None: None):
     os.makedirs(frames)
     total = round(T["dur"] * FPS)
     url = f"http://127.0.0.1:{port}/work/{vid}/comp.html"
-    proc = subprocess.Popen([_node(), os.path.join(HERE, "render.js"), url, str(T["dur"]), frames], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-    import time
-    while proc.poll() is None:
-        done = len(os.listdir(frames))
-        progress("Rendering", round(100 * done / total))
-        time.sleep(1)
-    log = proc.stdout.read()
+    log_path = os.path.join(work, "render.log")
+    with open(log_path, "w", encoding="utf-8") as log_file:
+        proc = subprocess.Popen([_node(), os.path.join(HERE, "render.js"), url, str(T["dur"]), frames], stdout=log_file, stderr=subprocess.STDOUT, cwd=ROOT)
+        import time
+        while proc.poll() is None:
+            done = len(os.listdir(frames))
+            progress("Rendering", round(100 * done / total))
+            time.sleep(1)
+    with open(log_path, encoding="utf-8", errors="replace") as f:
+        log = f.read()
     if proc.returncode != 0:
         raise RuntimeError("Rendering failed: " + log[-400:])
 

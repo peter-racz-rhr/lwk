@@ -8,10 +8,12 @@ A small app that runs on your own computer. It shows every Fragle Reel with its 
 
 ## First time (Windows)
 
-1. Install **Claude Code** if you haven't, open a terminal, type `claude`, and log in once.
-2. Double-click **`start.bat`**. The app opens in your browser.
-3. If it says **One-time setup needed**, press **Set up now**. It installs ffmpeg, the renderer and Bella's voice by itself. If Windows asks for permission, click Yes.
-4. A **Fragle Studio** icon is added to your Desktop and Start menu. From now on, just click that.
+1. Double-click **`Fragle Studio Setup.cmd`**. If Windows shows "Windows protected your PC", click **More info → Run anyway**.
+2. Wait about 5-10 minutes. It installs everything it needs into its own folder (`%LOCALAPPDATA%\FragleStudio`), with no admin rights, and nothing else on your PC changes.
+3. The app opens, and a **Fragle Studio** icon is added to your Desktop and Start menu.
+
+To make *new* videos, the app also needs **Claude Code** installed and logged in once (run `claude` in a terminal).
+Running the setup again updates the app and keeps your videos. To rebuild the setup file: `python installer/build.py`.
 
 ## Every day
 
