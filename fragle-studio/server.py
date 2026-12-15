@@ -447,6 +447,7 @@ class Handler(SimpleHTTPRequestHandler):
 
 
 SRV = None
+RESTART = False
 
 
 def busy():
@@ -457,11 +458,10 @@ def busy():
 
 
 def restart():
-    """Starts a fresh copy of the app (with the new files) and ends this one."""
+    """Stops serving; main() then starts a fresh copy of the app (with the new files) and this one ends."""
+    global RESTART
+    RESTART = True
     SRV.shutdown()
-    SRV.server_close()
-    subprocess.Popen([sys.executable, os.path.join(ROOT, "server.py"), "--no-browser", "--restarted"], cwd=ROOT)
-    os._exit(0)
 
 
 def auto_update():
@@ -511,6 +511,9 @@ def main():
     if "--no-browser" not in sys.argv:
         threading.Timer(.8, lambda: webbrowser.open(url)).start()
     srv.serve_forever()
+    if RESTART:
+        srv.server_close()
+        subprocess.Popen([sys.executable, os.path.join(ROOT, "server.py"), "--no-browser", "--restarted"], cwd=ROOT)
 
 
 if __name__ == "__main__":
