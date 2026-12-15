@@ -3,7 +3,7 @@
 Run:  python server.py      (or double-click start.bat)  ->  http://127.0.0.1:8790
 Everything stays on this computer. New ideas come from the Claude Code you're logged into.
 """
-import json, mimetypes, urllib.request, os, re, shutil, subprocess, sys, threading, time, traceback, uuid, webbrowser
+import html, json, mimetypes, urllib.request, os, re, shutil, subprocess, sys, threading, time, traceback, uuid, webbrowser
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from urllib.parse import unquote, urlparse
 
@@ -53,7 +53,7 @@ def list_videos():
             continue
         out.append({
             "id": name,
-            "hook": re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", r.get("hook", ""))).strip(),
+            "hook": html.unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", r.get("hook", ""))).strip()),
             "caption": r.get("caption", ""),
             "answer": r.get("answer", ""),
             "notes": [n for n in r.get("notes", []) if isinstance(n, list) and len(n) == 3],

@@ -378,11 +378,15 @@ document.addEventListener("dragstart", (e) => {
   setTimeout(() => el.classList.add("dragging"), 0);
   hideTip();
 });
-document.addEventListener("dragend", (e) => {
+function endDrag() {
   dragging = false; dragId = null;
   ghost.remove();
   $$(".dragging,.daycol.over,.unsched.over").forEach((x) => x.classList.remove("dragging", "over"));
-});
+}
+// the dragged card is often redrawn after a drop, so its dragend never arrives: end the drag on drop and on the next mouse move too
+document.addEventListener("dragend", endDrag);
+document.addEventListener("drop", () => setTimeout(endDrag, 0));
+document.addEventListener("mousemove", (e) => { if (dragging && e.buttons === 0) { endDrag(); render(); } });
 $("#cal-body").addEventListener("dragover", (e) => {
   const col = e.target.closest(".daycol");
   if (!col || !dragId) return;
@@ -401,7 +405,7 @@ $("#cal-body").addEventListener("drop", async (e) => {
   if (!col || !id) return;
   e.preventDefault();
   const { ts } = dropTime(col, e);
-  ghost.remove();
+  endDrag();
   if (ts < now() + 60) return toast("That time has already passed. Pick a later one.");
   const v = state.videos.find((x) => x.id === id);
   if (v) v.scheduled_at = ts; // show it right away
@@ -415,6 +419,7 @@ un.addEventListener("dragleave", () => un.classList.remove("over"));
 un.addEventListener("drop", async (e) => {
   e.preventDefault(); un.classList.remove("over");
   const id = e.dataTransfer.getData("text/plain") || dragId;
+  endDrag();
   const v = state.videos.find((x) => x.id === id);
   if (v) v.scheduled_at = null;
   renderCalendar();
