@@ -65,10 +65,9 @@ def _hosts(token):
     return [ig, fb] if token.startswith("IG") else [fb, ig]
 
 
-FB_HELP = ("This is a Facebook token (it starts with EAA), and it can't see an Instagram account. "
-           "Use the Instagram token instead: it starts with IGAA. In Meta for Developers open your app, "
-           "Instagram > API setup with Instagram login > Generate access tokens > Add account, log in as play_fragle, "
-           "then Generate token.")
+FB_HELP = ("This Facebook token can't find your Instagram account by itself. Paste the Instagram account ID "
+           "(17841...) in the second box too. If it still fails, make a new token with Generate token on the "
+           "Unified login page and tick play_fragle when Meta asks which accounts.")
 
 
 def _find_account(host, token):
