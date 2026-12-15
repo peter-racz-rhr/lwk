@@ -357,7 +357,7 @@ function renderCalendar() {
       const v = it.v, p = isPosting(v), late = it.kind === "sched" && it.t < now() && !p;
       const cls = it.kind === "posted" ? "posted" : p ? "posting" : late ? "late" : "";
       evs += `<div class="ev ${cls}" role="button" tabindex="0" data-open="${esc(v.id)}" ${it.kind === "sched" && !p ? `draggable="true" data-drag="${esc(v.id)}"` : ""}
-        style="top:${top}px;${shift ? "left:50%;" : ""}" title="${esc(hm(it.t) + " · " + v.hook)}">${it.kind === "sched" && !p ? `<span class="tick" aria-hidden="true">✓</span>` : ""}<img src="${esc(v.poster)}" alt=""><div><b>${hm(it.t)}${it.kind === "posted" ? " ✓" : p ? " · posting" : late ? " · overdue" : ""}</b><span>${esc(v.hook)}</span></div></div>`;
+        style="top:${top}px;${shift ? "left:50%;" : ""}" title="${esc(hm(it.t) + " · " + v.hook)}">${it.kind === "sched" && !p ? `<span class="tick" aria-hidden="true">✓</span>` : ""}<img src="${esc(v.poster)}" alt=""><div><b>${hm(it.t)}${it.kind === "posted" ? " ✓" : p ? " · posting" : late ? " · overdue" : ""}${it.kind === "sched" && ((state.cloud || {}).uploaded || []).includes(v.id) ? '<span class="cl" title="In the cloud">☁</span>' : ""}</b><span>${esc(v.hook)}</span></div></div>`;
     }
     const nowLine = k === todayK ? `<div class="now-line" style="top:${(new Date().getHours() * 60 + new Date().getMinutes()) / 60 * HOUR}px"></div>` : "";
     body += `<div class="daycol ${ts + 86400 < now() ? "past" : ""} ${k === todayK ? "today" : ""}" data-day="${i}">${evs}${nowLine}</div>`;
@@ -373,7 +373,42 @@ function renderCalendar() {
   renderTray();
 }
 
+function ago(ts) {
+  if (!ts) return "not yet";
+  const s = Math.max(0, now() - ts);
+  return s < 90 ? "just now" : s < 3600 ? `${Math.round(s / 60)} min ago` : s < 86400 ? `${Math.round(s / 3600)} h ago` : dayLabel(ts);
+}
+function renderCloud() {
+  const c = state.cloud || {}, su = c.setup || {}, ig = state.ig || {}, box = $("#cloud");
+  box.className = "cloud" + (c.on ? " on" : "") + (su.error || c.error ? " err" : "");
+  if (su.running) {
+    box.innerHTML = `<div class="row-c"><span class="bars busy" aria-hidden="true"><i></i><i></i><i></i></span><b>${esc(su.step || "Setting up")}…</b></div><p>Takes about a minute. If a Cloudflare page opens, log in and press <b style="display:inline">Allow</b>.</p>`;
+  } else if (c.on) {
+    const n = (c.uploaded || []).length;
+    box.innerHTML = `<b>☁ Cloud posting is on</b><p>Posts go out even when this PC is off. ${n} scheduled video${n === 1 ? " is" : "s are"} in the cloud.</p>
+      <p class="small">Synced ${esc(ago(c.last_sync))} · poster checked ${esc(ago(c.last_run))}</p>
+      ${c.error ? `<p class="su-err">${esc(c.error)}</p>` : ""}<button class="link" id="cloud-off" style="align-self:flex-start;padding:0">Turn off</button>`;
+  } else {
+    box.innerHTML = `<b>☁ Post with your PC off</b><p>Put the poster on your free Cloudflare account. You log in once; after that it just runs.</p>
+      ${su.error ? `<p class="su-err">${esc(su.error)}</p>` : ""}
+      ${ig.connected ? `<button class="primary" id="cloud-on">${su.error ? "Try again" : "Turn on cloud posting"}</button>` : `<p class="small">Connect Instagram first.</p>`}`;
+  }
+  $("#tray-note").textContent = c.on ? "Changes reach the cloud within a minute while the app is open." : "Right now posts go out only while Fragle Studio is open. Missed ones go out when you open it, 20 minutes apart.";
+}
+document.addEventListener("click", async (e) => {
+  if (e.target.id === "cloud-on") {
+    e.target.disabled = true;
+    try { await api("/api/cloud/setup", {}); toast("Setting up cloud posting…"); } catch (err) { toast(err.message); }
+    refresh(true);
+  } else if (e.target.id === "cloud-off") {
+    if (!confirm("Turn off cloud posting? Posts will only go out while this PC is on and the app is open.")) return;
+    await api("/api/cloud/off", {}).catch((err) => toast(err.message));
+    refresh(true);
+  }
+});
+
 function renderTray() {
+  renderCloud();
   const q = $("#tray-q").value.trim().toLowerCase();
   const list = ready().filter((v) => !q || v.hook.toLowerCase().includes(q) || num(v).includes(q));
   $("#tray-n").textContent = ready().length;
@@ -826,7 +861,7 @@ async function refresh(force) {
   }
 }
 function loop() {
-  const busy = state.jobs.some((j) => ["queued", "writing", "rendering"].includes(j.status)) || (state.setup || {}).running || Object.keys(state.posting || {}).length;
+  const busy = ((state.cloud || {}).setup || {}).running || state.jobs.some((j) => ["queued", "writing", "rendering"].includes(j.status)) || (state.setup || {}).running || Object.keys(state.posting || {}).length;
   setTimeout(() => refresh().then(loop), busy ? 1500 : 5000);
 }
 setInterval(() => {

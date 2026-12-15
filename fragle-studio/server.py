@@ -9,7 +9,7 @@ from urllib.parse import unquote, urlparse
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, ROOT)
-from pipeline import ideas, installer, instagram, updater, video  # noqa: E402
+from pipeline import cloud, ideas, installer, instagram, updater, video  # noqa: E402
 
 if sys.platform.startswith("win"):
     # No black console windows popping up for ffmpeg/node while the app works.
@@ -99,6 +99,8 @@ def update_reel(vid, **changes):
     r.update(changes)
     with open(rj, "w", encoding="utf-8") as f:
         json.dump(r, f, ensure_ascii=False, indent=1)
+    if "scheduled_at" in changes or "caption" in changes:
+        cloud_info["dirty"] = True  # tell the cloud poster soon
 
 
 def full_caption(line, tags):
@@ -262,6 +264,12 @@ def publish(vid):
             posting.pop(vid, None)
             return True
         posting[vid] = {"step": "Starting", "error": None}
+        if r.get("scheduled_at") and cloud.enabled():  # posting by hand: make sure the cloud won't post it as well
+            update_reel(vid, scheduled_at=None)
+            try:
+                cloud_sync()
+            except Exception:
+                pass
         try:
             def progress(step):
                 posting[vid]["step"] = step
@@ -279,12 +287,38 @@ def publish(vid):
             return False
 
 
+cloud_info = {"last_sync": None, "error": None, "status": {}}
+
+
+def cloud_sync():
+    def posted(vid, s):
+        update_reel(vid, posted=True, media_id=s.get("media_id"), permalink=s.get("permalink"),
+                    posted_at=s.get("posted_at") or time.time(), post_error=None)
+        cfg = instagram.load()
+        cfg["last_post_at"] = s.get("posted_at") or time.time()
+        instagram.save(cfg)
+
+    def failed(vid, err):
+        update_reel(vid, post_error=err, scheduled_at=None)
+    cloud_info["status"] = cloud.sync(list_videos(), LIB, posted, failed)
+    cloud_info.update(last_sync=time.time(), error=None)
+
+
 def scheduler():
-    """Posts each scheduled video when its time comes (while the app is open)."""
+    """Posts each scheduled video when its time comes (while the app is open), or hands them to the cloud poster."""
+    n = 0
     while True:
+        n += 1
         try:
             cfg = instagram.load()
-            if cfg.get("token"):
+            if cloud.enabled():
+                if n % 3 == 1 or cloud_info.get("dirty"):  # about once a minute, or right after a change
+                    cloud_info["dirty"] = False
+                    try:
+                        cloud_sync()
+                    except Exception as e:
+                        cloud_info["error"] = str(e)
+            elif cfg.get("token"):
                 now = time.time()
                 due = sorted((v for v in list_videos() if not v["posted"] and v["scheduled_at"] and v["scheduled_at"] <= now
                               and v["id"] not in posting), key=lambda v: v["scheduled_at"])
@@ -387,7 +421,11 @@ class Handler(SimpleHTTPRequestHandler):
                 js = [dict(j) for j in jobs[-20:]]
             return self.send_json({"videos": list_videos(), "jobs": js, "checks": checks(), "setup": installer.state,
                                    "ig": ig_public(), "posting": posting, "now": time.time(),
-                                   "version": updater.current(), "update": updater.state})
+                                   "version": updater.current(), "update": updater.state,
+                                   "cloud": {"on": cloud.enabled(), "url": cloud.load().get("url"), "setup": cloud.state,
+                                             "last_sync": cloud_info["last_sync"], "error": cloud_info["error"],
+                                             "uploaded": cloud_info["status"].get("uploaded", []),
+                                             "last_run": cloud_info["status"].get("last_run")}})
         top = path.strip("/").split("/")[0]
         if top not in ("ui", "library", "pipeline", "work"):
             return self.send_error(404)
@@ -416,6 +454,11 @@ class Handler(SimpleHTTPRequestHandler):
                     name = instagram.connect(str(b.get("token", "")), str(b.get("account_id", "")))
                 except instagram.IGError as e:
                     return self.send_json({"error": str(e)}, 400)
+                if cloud.enabled():  # the cloud poster needs the new token too
+                    try:
+                        cloud.push_config(instagram.load())
+                    except Exception as e:
+                        cloud_info["error"] = str(e)
                 return self.send_json({"ok": True, "username": name})
             if path == "/api/instagram/disconnect":
                 instagram.disconnect()
@@ -440,6 +483,16 @@ class Handler(SimpleHTTPRequestHandler):
                         update_reel(v["id"], scheduled_at=None)
                         n += 1
                 return self.send_json({"ok": True, "removed": n})
+            if path == "/api/cloud/setup":
+                ig = instagram.load()
+                if not ig.get("token"):
+                    return self.send_json({"error": "Connect Instagram first."}, 400)
+                if not cloud.state["running"]:
+                    threading.Thread(target=cloud.setup, args=(ig,), daemon=True).start()
+                return self.send_json({"ok": True})
+            if path == "/api/cloud/off":
+                cloud.turn_off()
+                return self.send_json({"ok": True})
             if path == "/api/stats/refresh":
                 refresh_stats()
                 return self.send_json({**load_stats(), **stats_state})
