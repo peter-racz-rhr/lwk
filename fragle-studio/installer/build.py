@@ -1,5 +1,5 @@
 """Builds dist/Fragle Studio Setup.cmd: one file that installs and opens Fragle Studio on Windows."""
-import base64, io, os, subprocess, zipfile
+import sys, base64, io, os, subprocess, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -13,6 +13,7 @@ HEADER = (
 
 
 def main():
+    update = "--update" in sys.argv  # small file for people who already have the videos
     files = subprocess.run(["git", "ls-files", "--cached", "--others", "--exclude-standard"], cwd=ROOT,
                            capture_output=True, text=True, check=True).stdout.split()
     buf = io.BytesIO()
@@ -23,6 +24,8 @@ def main():
             z.write(os.path.join(ROOT, f), f)
         lib = os.path.join(ROOT, "library")  # the finished videos ship inside the installer
         for d, _, names in os.walk(lib):
+            if update and not os.path.relpath(d, lib).startswith("_img"):
+                continue
             for n in names:
                 full = os.path.join(d, n)
                 z.write(full, os.path.relpath(full, ROOT).replace(os.sep, "/"), zipfile.ZIP_STORED if n.endswith(".mp4") else zipfile.ZIP_DEFLATED)
@@ -31,7 +34,7 @@ def main():
         ps = f.read().replace("\r\n", "\n").replace("\n", "\r\n")
     out = HEADER + "#PS-SCRIPT#\r\n" + ps + "\r\n#PS-SCRIPT#\r\n#ZIP-DATA#\r\n" + b64 + "#ZIP-DATA#\r\n"
     os.makedirs(os.path.join(ROOT, "dist"), exist_ok=True)
-    dst = os.path.join(ROOT, "dist", "Fragle Studio Setup.cmd")
+    dst = os.path.join(ROOT, "dist", "Fragle Studio Update.cmd" if update else "Fragle Studio Setup.cmd")
     with open(dst, "w", encoding="ascii", newline="") as f:
         f.write(out)
     print(dst, len(out) // 1024, "KB,", len(files), "files")
