@@ -396,3 +396,5 @@ textarea { width: 100%; resize: vertical; background: var(--bg); border: 1px sol
   .kpi dd { font-size: 34px; }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+.check { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); margin-bottom: 10px; cursor: pointer; }
+.check input { accent-color: var(--accent); width: 16px; height: 16px; }

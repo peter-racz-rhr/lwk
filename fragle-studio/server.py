@@ -3,7 +3,7 @@
 Run:  python server.py      (or double-click start.bat)  ->  http://127.0.0.1:8790
 Everything stays on this computer. New ideas come from the Claude Code you're logged into.
 """
-import html, json, mimetypes, urllib.request, os, re, shutil, subprocess, sys, threading, time, traceback, uuid, webbrowser
+import html, json, random, mimetypes, urllib.request, os, re, shutil, subprocess, sys, threading, time, traceback, uuid, webbrowser
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from urllib.parse import unquote, urlparse
 
@@ -301,7 +301,7 @@ def parse_local(value):
     return time.mktime(time.strptime(value[:16], "%Y-%m-%dT%H:%M"))
 
 
-def fill_schedule(times, days):
+def fill_schedule(times, days, vary=False):
     """Puts every ready (not posted, not scheduled) video into the next free time slots, in order."""
     vids = [v for v in list_videos() if not v["posted"] and not v["scheduled_at"]]
     taken = {int(v["scheduled_at"] // 60) for v in list_videos() if v["scheduled_at"] and not v["posted"]}
@@ -313,6 +313,8 @@ def fill_schedule(times, days):
             break
         for hm in sorted(times):
             t = time.mktime((day0.tm_year, day0.tm_mon, day0.tm_mday + d, int(hm[:2]), int(hm[3:5]), 0, 0, 0, -1))
+            if vary:  # a few minutes either way, so posts don't land on the exact same minute every day
+                t += random.randint(-12, 12) * 60
             if t <= now + 300 or int(t // 60) in taken:
                 continue
             if placed >= len(vids):
@@ -424,7 +426,7 @@ class Handler(SimpleHTTPRequestHandler):
                 cfg = instagram.load()
                 cfg.update(times=times, per_day=len(times))
                 instagram.save(cfg)
-                n = fill_schedule(times, max(1, min(60, int(b.get("days", 14)))))
+                n = fill_schedule(times, max(1, min(60, int(b.get("days", 14)))), bool(b.get("vary", True)))
                 return self.send_json({"ok": True, "placed": n})
             if path == "/api/schedule/clear":
                 for v in list_videos():

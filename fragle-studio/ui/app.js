@@ -440,7 +440,7 @@ $("#times").addEventListener("change", (e) => { if (e.target.dataset.ti) times[+
 $("#fill").addEventListener("click", async () => {
   if (!ready().length) return toast("No ready videos to schedule.");
   try {
-    const r = await api("/api/schedule/fill", { times, days: +$("#days").value });
+    const r = await api("/api/schedule/fill", { times, days: +$("#days").value, vary: $("#vary").checked });
     toast(r.placed ? `Scheduled ${r.placed} video${r.placed === 1 ? "" : "s"}` : "No free slots in that range. Pick more days or times.");
     refresh(true);
   } catch (err) { toast(err.message); }
