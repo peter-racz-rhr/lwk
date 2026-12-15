@@ -478,7 +478,7 @@ class Handler(SimpleHTTPRequestHandler):
                 cfg = instagram.load()
                 cfg.update(times=times, per_day=len(times))
                 instagram.save(cfg)
-                n = fill_schedule(times, max(1, min(60, int(b.get("days", 14)))), bool(b.get("vary", True)))
+                n = fill_schedule(times, max(1, min(366, int(b.get("days", 14)))), bool(b.get("vary", True)))
                 return self.send_json({"ok": True, "placed": n})
             if path == "/api/schedule/clear":
                 ids = self.body().get("ids")  # None = everything upcoming
