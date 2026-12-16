@@ -3,7 +3,7 @@
 Run:  python server.py      (or double-click start.bat)  ->  http://127.0.0.1:8790
 Everything stays on this computer. New ideas come from the Claude Code you're logged into.
 """
-import hmac, html, json, secrets, socket, random, mimetypes, urllib.request, os, re, shutil, subprocess, sys, threading, time, traceback, uuid, webbrowser
+import hmac, html, io, json, zipfile, secrets, socket, random, mimetypes, urllib.request, os, re, shutil, subprocess, sys, threading, time, traceback, uuid, webbrowser
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from urllib.parse import unquote, urlparse
 
@@ -412,6 +412,56 @@ def refresh_posters():
             traceback.print_exc()
 
 
+# ---------- import ----------
+IMPORT_FILES = ("reel.json", "video.mp4", "poster.jpg")
+
+
+def import_zip(data):
+    """Adds the videos in a .zip (folders with reel.json + video.mp4, like library/) to the library."""
+    try:
+        z = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile:
+        raise ValueError("That isn't a .zip file.")
+    names = set(z.namelist())
+    folders = sorted({n[:-len("reel.json")] for n in names if n.endswith("reel.json") and not n.startswith("__MACOSX")})
+    added, skipped = [], []
+    for folder in folders:
+        vid = folder.rstrip("/").split("/")[-1]
+        if not re.fullmatch(r"[\w-]{1,60}", vid) or vid.startswith("_") or folder + "video.mp4" not in names:
+            skipped.append(vid or folder)
+            continue
+        if os.path.exists(os.path.join(LIB, vid)):
+            skipped.append(vid)  # already in the library
+            continue
+        try:
+            reel = json.loads(z.read(folder + "reel.json").decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            skipped.append(vid)
+            continue
+        for k in ("posted", "posted_at", "scheduled_at", "media_id", "permalink", "post_error"):
+            reel.pop(k, None)  # starts fresh here: ready to schedule
+        reel["id"] = vid
+        reel.setdefault("created", time.time())
+        tmp = os.path.join(LIB, f"_import-{vid}")
+        shutil.rmtree(tmp, ignore_errors=True)
+        os.makedirs(tmp)
+        for f in IMPORT_FILES[1:]:
+            if folder + f in names:
+                with z.open(folder + f) as src, open(os.path.join(tmp, f), "wb") as dst:
+                    shutil.copyfileobj(src, dst)
+        if not os.path.exists(os.path.join(tmp, "poster.jpg")):
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", "4", "-i", os.path.join(tmp, "video.mp4"), "-frames:v", "1",
+                            "-vf", "scale=540:-1", "-q:v", "3", os.path.join(tmp, "poster.jpg")], capture_output=True)
+        reel["poster_v"] = 2
+        with open(os.path.join(tmp, "reel.json"), "w", encoding="utf-8") as f:
+            json.dump(reel, f, ensure_ascii=False, indent=1)
+        os.replace(tmp, os.path.join(LIB, vid))
+        added.append(vid)
+    if not folders:
+        raise ValueError("No Fragle videos in that .zip (each needs a folder with reel.json and video.mp4).")
+    return added, skipped
+
+
 # ---------- phone access ----------
 # A second listener on the home network, so the dashboard opens on a phone. Every request needs the
 # secret key (from the QR code); the key is kept in a cookie on the phone after the first visit.
@@ -610,6 +660,16 @@ class Handler(SimpleHTTPRequestHandler):
         path = urlparse(self.path).path
         if self.is_phone() and (path in ("/api/quit", "/api/update") or path.startswith("/api/phone") or path.endswith("/reveal-folder")):
             return self.send_json({"error": "Do this on the PC."}, 403)
+        if path == "/api/import":
+            n = int(self.headers.get("Content-Length") or 0)
+            if n <= 0 or n > 1500 * 1024 * 1024:
+                return self.send_json({"error": "The file is empty or too big (1.5 GB max)."}, 400)
+            data = self.rfile.read(n)
+            try:
+                added, skipped = import_zip(data)
+            except ValueError as e:
+                return self.send_json({"error": str(e)}, 400)
+            return self.send_json({"ok": True, "added": added, "skipped": skipped})
         if path == "/api/phone/cloud-reset":
             try:
                 cloud.reset_phone_key()

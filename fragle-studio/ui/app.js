@@ -103,46 +103,48 @@ function axis(W, H, P, max) {
 }
 const barPath = (x, y, w, h, r) => h <= 0 ? "" : `M${x},${y + h}V${y + Math.min(r, h)}Q${x},${y} ${x + Math.min(r, w / 2)},${y}H${x + w - Math.min(r, w / 2)}Q${x + w},${y} ${x + w},${y + Math.min(r, h)}V${y + h}Z`;
 
-function barChart(el, rows, { key, color, label, tipFn }) {
-  if (!rows.length) return void (el.innerHTML = `<div class="chart-empty">${label}</div>`);
-  const W = 720, H = 240, P = { l: 44, r: 8, t: 10, b: 26 };
-  const max = niceMax(Math.max(...rows.map((r) => r[key] || 0)));
-  const bw = (W - P.l - P.r) / rows.length, w = Math.max(4, Math.min(34, bw - 6));
-  let g = axis(W, H, P, max);
-  rows.forEach((r, i) => {
-    const v = r[key] || 0, h = (H - P.t - P.b) * v / max, x = P.l + bw * i + (bw - w) / 2, y = H - P.b - h;
-    const id = `b${el.id}${i}`;
-    tips[id] = tipFn(r);
-    g += `<path d="${barPath(x, y, w, h, 4)}" fill="${color}"/>`;
-    g += `<rect class="hit" data-tip="${id}" data-open="${esc(r._vid || "")}" data-link="${esc(r.permalink || "")}" x="${P.l + bw * i}" y="${P.t}" width="${bw}" height="${H - P.t - P.b}"/>`;
-    if (rows.length <= 24 && (i % Math.ceil(rows.length / 8) === 0)) g += `<text class="axis-t" x="${x + w / 2}" y="${H - 8}" text-anchor="middle">${esc(r._x)}</text>`;
-  });
-  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(label)}">${g}</svg>`;
-}
-
-function stackChart(el, rows, series, emptyMsg) {
-  if (!rows.length) return void (el.innerHTML = `<div class="chart-empty">${emptyMsg}</div>`);
-  const W = 720, H = 240, P = { l: 44, r: 8, t: 10, b: 26 };
+// Dot-matrix columns: each column is one Reel (or day), filled from the bottom; unlit dots show the scale.
+function dotChart(el, rows, series, { empty, aria, tip, exact, xEvery, today }) {
+  if (!rows.length) return void (el.innerHTML = `<div class="chart-empty">${empty}</div>`);
+  const W = 720, H = exact ? 170 : 240, P = { l: exact ? 30 : 44, r: 8, t: 10, b: 26 };
   const tot = (r) => series.reduce((s, k) => s + (r[k.key] || 0), 0);
-  const max = niceMax(Math.max(...rows.map(tot)));
-  const bw = (W - P.l - P.r) / rows.length, w = Math.max(4, Math.min(34, bw - 6));
-  let g = axis(W, H, P, max);
+  const peak = Math.max(...rows.map(tot));
+  const max = exact ? Math.max(3, peak) : niceMax(peak);
+  const ROWS = exact ? max : 14, plotH = H - P.t - P.b, cell = plotH / ROWS;
+  const bw = (W - P.l - P.r) / rows.length, sub = Math.max(1, Math.min(4, Math.floor((bw - 2) / cell)));
+  const cw = (bw - 2) / sub, size = Math.max(2, Math.min(cell, cw) * .74), rr = Math.min(2, size / 3);
+  let g = "";
+  const ticks = exact ? [0, Math.round(max / 2), max] : [0, max / 2, max];
+  ticks.forEach((v) => { const y = P.t + plotH * (1 - v / max); g += `<text class="axis-t" x="${P.l - 8}" y="${y + 4}" text-anchor="end">${fmt(v)}</text>`; });
   rows.forEach((r, i) => {
-    const x = P.l + bw * i + (bw - w) / 2;
-    let y = H - P.b;
-    const segs = series.map((s) => ({ s, h: (H - P.t - P.b) * (r[s.key] || 0) / max })).filter((q) => q.h > 0);
-    segs.forEach((q, j) => {
-      const top = j === segs.length - 1;
-      const h = Math.max(0, q.h - (j ? 2 : 0));
-      y -= q.h;
-      g += top ? `<path d="${barPath(x, y, w, h, 4)}" fill="${q.s.color}"/>` : `<rect x="${x}" y="${y + (j ? 2 : 0)}" width="${w}" height="${h}" fill="${q.s.color}"/>`;
-    });
-    const id = `s${el.id}${i}`;
-    tips[id] = `<b>${esc(r._title)}</b><br><span class="muted">${esc(r._x)}</span>` + series.map((s) => `<div class="row-t"><span><i style="background:${s.color}"></i>${s.name}</span><b>${fmt(r[s.key] || 0)}</b></div>`).join("");
-    g += `<rect class="hit" data-tip="${id}" data-open="${esc(r._vid || "")}" data-link="${esc(r.permalink || "")}" x="${P.l + bw * i}" y="${P.t}" width="${bw}" height="${H - P.t - P.b}"/>`;
-    if (rows.length <= 24 && (i % Math.ceil(rows.length / 8) === 0)) g += `<text class="axis-t" x="${x + w / 2}" y="${H - 8}" text-anchor="middle">${esc(r._x)}</text>`;
+    const x0 = P.l + bw * i + 1;
+    // how many dots each series gets (rounded so the stack adds up)
+    let acc = 0, lit = [];
+    series.forEach((s) => { const a0 = Math.round(acc / max * ROWS); acc += r[s.key] || 0; const a1 = Math.round(acc / max * ROWS); for (let k = a0; k < a1; k++) lit[k] = s.color; });
+    if (!exact && tot(r) > 0 && !lit.length) lit[0] = series.find((s) => r[s.key] > 0).color;  // tiny but not zero: show one dot
+    for (let k = 0; k < ROWS; k++) {
+      const y = P.t + plotH - cell * (k + 1) + (cell - size) / 2;
+      for (let c = 0; c < sub; c++) {
+        const x = x0 + cw * c + (cw - size) / 2;
+        g += `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${size.toFixed(1)}" height="${size.toFixed(1)}" rx="${rr}" fill="${lit[k] || "var(--dot-off)"}"/>`;
+      }
+    }
+    const id = `d${el.id}${i}`;
+    tips[id] = tip(r);
+    g += `<rect class="hit" data-tip="${id}" data-open="${esc(r._vid || "")}" data-link="${esc(r.permalink || "")}" x="${P.l + bw * i}" y="${P.t}" width="${bw}" height="${plotH}"/>`;
+    const every = xEvery || Math.ceil(rows.length / 8);
+    if ((i % every === 0 && (today == null || Math.abs(i - today) > 2)) || i === today)
+      g += `<text class="axis-t" x="${P.l + bw * i + bw / 2}" y="${H - 8}" text-anchor="middle" ${i === today ? 'style="fill:var(--text)"' : ""}>${esc(i === today ? "today" : r._x)}</text>`;
   });
-  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Engagement per Reel">${g}</svg>`;
+  if (today != null && today >= 0) { const x = P.l + bw * today; g += `<rect x="${x}" y="${P.t - 4}" width="${bw}" height="${plotH + 8}" rx="4" fill="none" stroke="var(--line-strong)" stroke-dasharray="3 3"/>`; }
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(aria)}">${g}</svg>`;
+}
+function barChart(el, rows, { key, color, label, tipFn }) {
+  dotChart(el, rows, [{ key, color }], { empty: label, aria: label, tip: tipFn });
+}
+function stackChart(el, rows, series, emptyMsg) {
+  dotChart(el, rows, series, { empty: emptyMsg, aria: "Engagement per Reel",
+    tip: (r) => `<b>${esc(r._title)}</b><br><span class="muted">${esc(r._x)}</span>` + series.map((s) => `<div class="row-t"><span><i style="background:${s.color}"></i>${s.name}</span><b>${fmt(r[s.key] || 0)}</b></div>`).join("") });
 }
 
 function lineChart(el, pts) {
@@ -173,7 +175,6 @@ function lineChart(el, pts) {
 }
 
 function rhythmChart(el) {
-  const W = 720, H = 170, P = { l: 30, r: 8, t: 10, b: 26 };
   const start = new Date(); start.setHours(0, 0, 0, 0); start.setDate(start.getDate() - 27);
   const days = [];
   for (let i = 0; i < 42; i++) { const d = new Date(start); d.setDate(start.getDate() + i); days.push({ ts: d.getTime() / 1000, posted: 0, sched: 0 }); }
@@ -181,27 +182,12 @@ function rhythmChart(el) {
   const postedTimes = (stats.media || []).length ? stats.media.map((m) => new Date(m.timestamp).getTime() / 1000) : posted().map((v) => v.posted_at).filter(Boolean);
   postedTimes.forEach((t) => { const i = idx(t); if (i >= 0) days[i].posted++; });
   scheduled().forEach((v) => { const i = idx(v.scheduled_at); if (i >= 0) days[i].sched++; });
-  const max = Math.max(3, ...days.map((d) => d.posted + d.sched));
-  const bw = (W - P.l - P.r) / days.length, w = Math.max(3, bw - 4);
-  let g = "";
-  for (let i = 0; i <= max; i += max > 4 ? 2 : 1) {
-    const y = P.t + (H - P.t - P.b) * (1 - i / max);
-    g += `<line class="grid-l" x1="${P.l}" x2="${W - P.r}" y1="${y}" y2="${y}"/><text class="axis-t" x="${P.l - 8}" y="${y + 4}" text-anchor="end">${i}</text>`;
-  }
-  const today = idx(now());
-  days.forEach((d, i) => {
-    const x = P.l + bw * i + (bw - w) / 2;
-    const hp = (H - P.t - P.b) * d.posted / max, hs = (H - P.t - P.b) * d.sched / max;
-    const base = H - P.b;
-    if (hp) g += d.sched ? `<rect x="${x}" y="${base - hp}" width="${w}" height="${hp}" fill="var(--s3)"/>` : `<path d="${barPath(x, base - hp, w, hp, 3)}" fill="var(--s3)"/>`;
-    if (hs) g += `<path d="${barPath(x, base - hp - hs, w, Math.max(0, hs - (hp ? 2 : 0)), 3)}" fill="var(--s4)"/>`;
-    const id = `r${i}`;
-    tips[id] = `<b>${esc(dayLabel(d.ts))}</b><div class="row-t"><span><i style="background:var(--s3)"></i>Posted</span><b>${d.posted}</b></div><div class="row-t"><span><i style="background:var(--s4)"></i>Scheduled</span><b>${d.sched}</b></div>`;
-    g += `<rect class="hit" data-tip="${id}" x="${P.l + bw * i}" y="${P.t}" width="${bw}" height="${H - P.t - P.b}"/>`;
-    if ((i % 7 === 0 && Math.abs(i - today) > 2) || i === today) g += `<text class="axis-t" x="${x + w / 2}" y="${H - 8}" text-anchor="middle" ${i === today ? 'style="fill:var(--accent)"' : ""}>${i === today ? "today" : new Date(d.ts * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" })}</text>`;
-  });
-  if (today >= 0) { const x = P.l + bw * today; g += `<line x1="${x}" x2="${x}" y1="${P.t}" y2="${H - P.b}" stroke="var(--accent)" stroke-dasharray="3 3" opacity=".6"/>`; }
-  el.innerHTML = `<div class="legend" style="margin-bottom:8px"><span><i style="background:var(--s3)"></i>Posted</span><span><i style="background:var(--s4)"></i>Scheduled</span></div><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Posts per day">${g}</svg>`;
+  days.forEach((d) => { d._x = new Date(d.ts * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" }); });
+  const box = document.createElement("div");
+  dotChart(box, days, [{ key: "posted", color: "var(--s3)" }, { key: "sched", color: "var(--s1)" }], {
+    empty: "", aria: "Posts per day", exact: true, xEvery: 7, today: idx(now()),
+    tip: (d) => `<b>${esc(dayLabel(d.ts))}</b><div class="row-t"><span><i style="background:var(--s3)"></i>Posted</span><b>${d.posted}</b></div><div class="row-t"><span><i style="background:var(--s1)"></i>Scheduled</span><b>${d.sched}</b></div>` });
+  el.innerHTML = `<div class="legend" style="margin-bottom:8px"><span><i style="background:var(--s3)"></i>Posted</span><span><i style="background:var(--s1)"></i>Scheduled</span></div>` + box.innerHTML;
 }
 
 /* ---------- overview ---------- */
@@ -225,6 +211,7 @@ function renderOverview() {
   const when = stats.fetched_at ? `Numbers from ${dayLabel(stats.fetched_at).toLowerCase()} at ${hm(stats.fetched_at)}` : ig.connected ? "Fetching your numbers…" : "Connect Instagram to see your numbers";
   $("#ov-sub").textContent = (ig.connected ? "@" + ig.username + " · " : "") + when;
   $("#ov-refresh").hidden = !ig.connected;
+  $("#ov-badge").hidden = !ig.connected;
   $("#ov-refresh").disabled = !!stats.refreshing;
   const note = $("#ov-note");
   if (ig.connected && stats.error) { note.hidden = false; note.innerHTML = `<b>Couldn't load numbers:</b> ${esc(stats.error)}`; }
@@ -246,7 +233,13 @@ function renderOverview() {
     er != null ? ["Engagement rate", pct(er), "interactions ÷ views"] : ["Avg. likes per Reel", ms.length ? fmt(ms.reduce((s, m) => s + (m.like_count || 0), 0) / ms.length) : "—", `${ms.length} Reels counted`],
     ["Scheduled", String(scheduled().length), scheduled().length ? `until ${dayLabel(scheduled().slice(-1)[0].scheduled_at)}` : `${ready().length} ready to schedule`],
   ];
-  $("#kpis").innerHTML = kp.map(([t, v, s, up]) => `<dl class="kpi"><dt>${t}</dt><dd>${esc(v)}</dd><small class="${up ? "up" : ""}">${esc(s)}</small></dl>`).join("");
+  const KI = [
+    ["blue", '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6 6 0 0 1 3.5 6"/>'],
+    ["pink", '<path d="M12 20s-7.5-4.6-7.5-10A4.3 4.3 0 0 1 12 7.4 4.3 4.3 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10z"/>'],
+    ["green", '<path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/>'],
+    ["amber", '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/>'],
+  ];
+  $("#kpis").innerHTML = kp.map(([t, v, s, up], i) => `<dl class="kpi"><dt><span class="ki ${KI[i][0]}"><svg viewBox="0 0 24 24" aria-hidden="true">${KI[i][1]}</svg></span>${t}</dt><dd>${esc(v)}</dd><small class="${up ? "up" : ""}">${esc(s)}</small></dl>`).join("");
 
   tips = {};
   const rows = mediaRows(20);
@@ -254,7 +247,7 @@ function renderOverview() {
   $("#views-sub").textContent = hasInsights() ? "last 20 Reels" : "likes shown until views are allowed";
   $("#views-sub").previousElementSibling.textContent = hasInsights() ? "Views per Reel" : "Likes per Reel";
   barChart($("#ch-views"), rows, {
-    key: vk, color: "var(--accent)", label: ig.connected ? "No Reels on the account yet." : "Connect Instagram to see how each Reel does.",
+    key: vk, color: "var(--s1)", label: ig.connected ? "No Reels on the account yet." : "Connect Instagram to see how each Reel does.",
     tipFn: (r) => `<b>${esc(r._title)}</b><br><span class="muted">${esc(r._x)}</span><div class="row-t"><span>Views</span><b>${fmt(r.views)}</b></div><div class="row-t"><span>Reach</span><b>${fmt(r.reach)}</b></div><div class="row-t"><span>Likes</span><b>${fmt(r.like_count)}</b></div>`,
   });
   const series = hasInsights() ? ENG : ENG.slice(0, 2);
@@ -285,17 +278,17 @@ function renderOverview() {
   rhythmChart($("#ch-rhythm"));
 
   const top = ms.slice().sort((a, b) => (b.views ?? b.like_count ?? 0) - (a.views ?? a.like_count ?? 0)).slice(0, 10);
-  $("#ov-top").innerHTML = top.length ? `<table><thead><tr><th>Reel</th><th>Posted</th><th>Views</th><th>Reach</th><th>Likes</th><th>Comments</th><th>Shares</th><th>Saves</th><th>Eng. rate</th></tr></thead><tbody>${top.map((m) => {
+  $("#ov-top").innerHTML = top.length ? `<table><thead><tr><th>Reel</th><th>Status</th><th>Posted</th><th>Views</th><th>Reach</th><th>Likes</th><th>Comments</th><th>Shares</th><th>Saves</th><th>Eng. rate</th></tr></thead><tbody>${top.map((m) => {
     const v = byMedia(m.id), t = new Date(m.timestamp).getTime() / 1000;
     const title = v ? v.hook : (m.caption || "Reel").split("\n")[0];
     const c = (x) => x == null ? `<td class="na">—</td>` : `<td>${fmt(x)}</td>`;
-    return `<tr><td><div class="post"><img src="${esc(v ? v.poster : m.thumbnail_url || "")}" alt=""><a href="${esc(m.permalink)}" target="_blank" rel="noopener">${esc(title)}</a></div></td><td>${esc(dayLabel(t))}</td>${c(m.views)}${c(m.reach)}${c(m.like_count)}${c(m.comments_count)}${c(m.shares)}${c(m.saved)}<td>${m.views ? pct(interactions(m) / m.views) : "—"}</td></tr>`;
+    return `<tr><td><div class="post"><img src="${esc(v ? v.poster : m.thumbnail_url || "")}" alt=""><a href="${esc(m.permalink)}" target="_blank" rel="noopener">${esc(title)}</a></div></td><td><span class="spill ok">Live</span></td><td>${esc(dayLabel(t))}</td>${c(m.views)}${c(m.reach)}${c(m.like_count)}${c(m.comments_count)}${c(m.shares)}${c(m.saved)}<td>${m.views ? pct(interactions(m) / m.views) : "—"}</td></tr>`;
   }).join("")}</tbody></table>` : `<p class="empty-s">${ig.connected ? "Your Reels show up here once they're posted." : "Connect Instagram to rank your Reels."}</p>`;
 }
 $("#ov-refresh").addEventListener("click", async (e) => {
-  e.target.disabled = true; e.target.textContent = "Refreshing…";
+  const btn = e.currentTarget; btn.disabled = true;
   try { stats = await api("/api/stats/refresh", {}); toast(stats.error ? stats.error : "Numbers updated"); } catch (err) { toast(err.message); }
-  e.target.textContent = "Refresh numbers"; e.target.disabled = false;
+  btn.disabled = false;
   render();
 });
 async function loadStats() { try { stats = await api("/api/stats"); if (loaded) render(); } catch {} }
@@ -559,10 +552,12 @@ function jobRows() {
   }
   return out;
 }
-function renderCreate() {
+function renderJobs() {
   const rows = jobRows();
-  $("#jobs").innerHTML = rows.length ? rows.join("") : `<p class="empty-s">Nothing cooking. Pick an idea above and press Generate.</p>`;
-  const recent = state.videos.slice().sort((a, b) => (b.created || 0) - (a.created || 0)).slice(0, 6);
+  $("#jobs").innerHTML = rows.length ? `<p class="jobs-h">Working on it</p>` + rows.join("") : "";
+}
+function renderCreate() {
+  const recent = state.videos.slice().sort((a, b) => (b.created || 0) - (a.created || 0)).slice(0, 18);
   $("#recent").innerHTML = recent.map(videoCard).join("");
 }
 $("#chips").addEventListener("click", (e) => {
@@ -620,12 +615,17 @@ function setPage(p) {
   page = p;
   $$(".nav button").forEach((b) => b.dataset.page === p ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
   $$(".page").forEach((s) => { s.hidden = s.id !== "page-" + p; });
+  $("#crumb").textContent = { overview: "Overview", posts: "Calendar", create: "Recently made", library: "Library" }[p] || "";
   try { localStorage.setItem("fragle-page", p); } catch {}
   if (p === "posts") calScrolled = false;
   if (loaded) renderPage();
   scrollTo(0, 0);
 }
-$(".nav").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) setPage(b.dataset.page); });
+$(".nav").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (b && b.dataset.page) setPage(b.dataset.page);
+  else if (b && b.hasAttribute("data-agent")) setAgent(true, true);
+});
 document.addEventListener("click", (e) => {
   const evEl = e.target.closest(".ev[data-drag]");
   if (evEl && (selecting || e.ctrlKey || e.shiftKey || e.metaKey)) {
@@ -655,7 +655,7 @@ function render() {
   if (!loaded) { $("#grid").innerHTML = Array.from({ length: 8 }, () => `<div class="skeleton"></div>`).join(""); return; }
   const ig = state.ig || {};
   $("#ig-dot").className = "dot" + (ig.connected ? " on" : "");
-  $("#ig-label").textContent = ig.connected ? "@" + ig.username : "Connect Instagram";
+  $("#ig-label").textContent = ig.connected ? "Instagram" : "Connect Instagram";
   $("#nav-sched").textContent = scheduled().length || "";
   const active = state.jobs.filter((j) => ["queued", "writing", "rendering"].includes(j.status)).length;
   $("#nav-jobs").textContent = active || "";
@@ -663,6 +663,8 @@ function render() {
   renderChecks();
   renderVersion();
   if (!dragging) renderPage();
+  renderJobs();
+  renderShell();
   if ($("#ig").open) renderIG();
   if (current) { current = state.videos.find((x) => x.id === current.id) || current; renderDetailState(); }
   const busy = active || Object.keys(state.posting || {}).length;
@@ -679,7 +681,7 @@ function renderChecks() {
   if (!c.claude) html += `<p><b>Claude Code wasn't found.</b> To make new videos, install Claude Code, open a terminal, type <code>claude</code> and log in once. Then reopen Fragle Studio.</p>`;
   if (su.running) html += `<div class="su-row"><span class="bars busy" aria-hidden="true"><i></i><i></i><i></i></span><div><b>${esc(su.step || "Setting up")}${su.pct != null ? ` ${su.pct}%` : ""}</b><p>This runs once and takes a few minutes.</p></div></div>`;
   else if (missing.length) html += `<div class="su-row"><div><b>One-time setup needed to make videos.</b> <span>Missing: ${missing.join(", ")}.</span>${su.error ? `<p class="su-err">Last try failed: ${esc(su.error)}</p>` : ""}</div><button class="primary" id="su-go">${su.error ? "Try again" : "Set up now"}</button></div>`;
-  box.hidden = !html || page !== "create";
+  box.hidden = !html;
   box.innerHTML = html;
   box.classList.toggle("ok", !!su.running);
   $("#go").disabled = !!(missing.length || !c.claude || su.running);
@@ -931,3 +933,65 @@ $("#phone-on").addEventListener("click", () => phoneDo("/api/phone/on"));
 $("#phone-offbtn").addEventListener("click", () => phoneDo("/api/phone/off"));
 $("#phone-reset").addEventListener("click", () => { if (confirm("Log out every phone? You'll need to scan the new QR code again.")) phoneDo("/api/phone/reset"); });
 if (REMOTE) $("#po-sub").textContent = "Tap a video to set its time, or use Auto-fill.";
+
+// ---------- shell: assistant panel, search, account ----------
+function renderShell() {
+  const ig = state.ig || {}, c = state.cloud || {};
+  $("#acct-name").textContent = ig.connected ? "@" + ig.username : "Not connected";
+  $("#acct-av").textContent = ig.connected ? (ig.username || "F")[0].toUpperCase() : "F";
+  const pill = $("#acct-pill");
+  pill.textContent = c.on ? "Cloud" : ig.connected ? "Local" : "Offline";
+  pill.className = "pill" + (c.on ? " on" : "");
+  const sp = $("#sync-pill");
+  sp.hidden = !c.on;
+  if (c.on) { sp.textContent = c.progress ? c.progress : c.error ? "Cloud: problem" : "Cloud posting on"; sp.className = "sync-pill" + (c.error ? " bad" : c.progress ? " busy" : ""); }
+  const h = new Date().getHours();
+  $("#greet").textContent = (h < 5 ? "Up late?" : h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening") + (ig.connected ? "" : "");
+}
+const WIDE = () => matchMedia("(min-width: 1280px)").matches;
+let agentPref = null;
+try { agentPref = localStorage.getItem("fragle-agent"); } catch {}
+function setAgent(open, focus) {
+  const app = $("#app");
+  app.classList.toggle("agent-open", open);
+  app.classList.toggle("agent-closed", !open);
+  $("#scrim").hidden = !(open && !WIDE());
+  if (WIDE()) { try { localStorage.setItem("fragle-agent", open ? "1" : "0"); } catch {} }
+  if (open && focus) setTimeout(() => $("#idea").focus(), 50);
+}
+setAgent(WIDE() ? agentPref !== "0" : false);
+matchMedia("(min-width: 1280px)").addEventListener("change", () => setAgent(WIDE() ? agentPref !== "0" : false));
+$("#agent-toggle").addEventListener("click", () => setAgent(!$("#app").classList.contains("agent-open"), true));
+$("#agent-close").addEventListener("click", () => setAgent(false));
+$("#scrim").addEventListener("click", () => setAgent(false));
+$("#idea").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("#composer").requestSubmit(); } });
+
+$("#gq").addEventListener("input", () => {
+  $("#lib-q").value = $("#gq").value;
+  if (page !== "library") setPage("library"); else renderLibrary();
+});
+$("#lib-q").addEventListener("input", () => { $("#gq").value = $("#lib-q").value; });
+document.addEventListener("keydown", (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); $("#gq").focus(); $("#gq").select(); }
+  if (e.key === "Escape" && document.activeElement === $("#gq")) $("#gq").blur();
+});
+
+// ---------- import ----------
+$("#import-btn").addEventListener("click", () => $("#import-file").click());
+$("#import-file").addEventListener("change", async (e) => {
+  const f = e.target.files[0];
+  e.target.value = "";
+  if (!f) return;
+  const btn = $("#import-btn");
+  btn.disabled = true;
+  toast(`Importing ${f.name}…`);
+  try {
+    const r = await fetch("/api/import", { method: "POST", headers: { "Content-Type": "application/zip" }, body: f });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || `Import failed (${r.status})`);
+    const n = d.added.length, sk = d.skipped.length;
+    toast(n ? `Added ${n} video${n > 1 ? "s" : ""}${sk ? ` · ${sk} already in the library` : ""}. They're ready to schedule.` : sk ? "Those videos are already in your library." : "Nothing to import.");
+    setFilter("todo");
+    refresh(true);
+  } catch (err) { toast(err.message); } finally { btn.disabled = false; }
+});
