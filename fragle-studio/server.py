@@ -338,7 +338,8 @@ game_counts = {"rows": [], "at": 0, "error": None}
 def refresh_game_counts():
     """Daily totals from the game's bio-link counter: visits from /ig, games started and finished, per source."""
     try:
-        with urllib.request.urlopen(GAME_URL + "/api/counts?days=60", timeout=10) as r:
+        req = urllib.request.Request(GAME_URL + "/api/counts?days=60", headers={"User-Agent": "FragleStudio/1.0"})  # Cloudflare blocks Python's default one
+        with urllib.request.urlopen(req, timeout=10) as r:
             game_counts["rows"] = json.load(r).get("rows", [])
         game_counts["error"] = None
     except Exception as e:
