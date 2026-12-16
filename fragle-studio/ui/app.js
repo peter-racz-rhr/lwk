@@ -19,15 +19,33 @@ async function api(path, body) {
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+  if (data.undo) {  // the change can be taken back: the next toast gets an Undo button (or show one if the caller doesn't toast)
+    const mine = pendingUndo = { label: data.undo };
+    setTimeout(() => { if (pendingUndo === mine) toast(data.undo); }, 60);
+  }
   return data;
 }
+let pendingUndo = null;
 function toast(msg) {
-  const t = $("#toast");
-  t.textContent = msg;
+  const t = $("#toast"), withUndo = !!pendingUndo;
+  pendingUndo = null;
+  t.innerHTML = esc(msg) + (withUndo ? `<button class="toast-undo" type="button">Undo</button>` : "");
+  t.classList.toggle("act", withUndo);
   t.classList.add("on");
   clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => t.classList.remove("on"), 2600);
+  toast.timer = setTimeout(() => t.classList.remove("on", "act"), withUndo ? 7000 : 2600);
 }
+async function undo() {
+  try {
+    const d = await api("/api/undo", {});
+    toast(`Undone: ${d.undone.toLowerCase()}`);
+    refresh(true);
+  } catch (err) { toast(err.message); }
+}
+document.addEventListener("click", (e) => { if (e.target.closest(".toast-undo")) { $("#toast").classList.remove("on", "act"); undo(); } });
+document.addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "z" && !e.target.closest("input, textarea, [contenteditable]")) { e.preventDefault(); undo(); }
+});
 
 /* ---------- helpers ---------- */
 const now = () => Date.now() / 1000 + skew;
@@ -231,6 +249,37 @@ function rhythmChart(el) {
     tip: (d) => `<b>${esc(dayLabel(d.ts))}</b><div class="row-t"><span><i style="background:var(--s3)"></i>Posted that day</span><b>${d.posted}</b></div><div class="row-t"><span><i style="background:var(--s1)"></i>Scheduled that day</span><b>${d.sched}</b></div><div class="row-t"><span class="muted">Last 7 days</span><b>${d.posted7} · ${d.sched7}</b></div>` });
 }
 
+const BIO_LINK = "play.fragle.workers.dev/ig";
+// Visits through the bio link and games started, per day, from the game's own counter (daily totals only).
+function bioPanel() {
+  const rows = (stats.game && stats.game.rows) || [];
+  const n = (day, src, ev) => rows.reduce((t, r) => t + (r.day === day && (src === "*" ? true : src === "!ig" ? r.src !== "ig" : r.src === src) && r.ev === ev ? r.n : 0), 0);
+  const days = [];
+  for (let i = 29; i >= 0; i--) {
+    const d = new Date(Date.now() - i * 864e5), key = d.toISOString().slice(0, 10);
+    days.push({ ts: d.getTime() / 1000, key, _x: d.toLocaleDateString(undefined, { month: "short", day: "numeric" }),
+      visits: n(key, "ig", "visit"), igPlays: n(key, "ig", "play"), igDone: n(key, "ig", "finish"), otherPlays: n(key, "!ig", "play") });
+  }
+  const C = { visits: "var(--s1)", igPlays: "var(--s3)", otherPlays: "var(--muted)" };
+  $("#bio-legend").innerHTML = `<span><i style="background:${C.visits}"></i>Link visits</span><span><i style="background:${C.igPlays}"></i>Games from Instagram</span><span><i style="background:${C.otherPlays}"></i>Other games, below</span>`;
+  const any = days.some((d) => d.visits || d.igPlays || d.otherPlays);
+  curveChart($("#ch-bio"), any ? days : [], {
+    up: [{ key: "visits", color: C.visits }, { key: "igPlays", color: C.igPlays }], down: [{ key: "otherPlays", color: C.otherPlays }],
+    aria: "Bio link visits and games started per day", height: 220,
+    empty: `No visits yet. Put <b>${BIO_LINK}</b> in your Instagram bio, and every visit and game from it shows up here`,
+    tip: (d) => `<b>${esc(dayLabel(d.ts))}</b><div class="row-t"><span><i style="background:${C.visits}"></i>Link visits</span><b>${d.visits}</b></div><div class="row-t"><span><i style="background:${C.igPlays}"></i>Games from Instagram</span><b>${d.igPlays}</b></div><div class="row-t"><span class="muted">Finished</span><b>${d.igDone}</b></div><div class="row-t"><span><i style="background:${C.otherPlays}"></i>Other games</span><b>${d.otherPlays}</b></div>` });
+  const wk = days.slice(-7), sum = (k) => wk.reduce((t, d) => t + d[k], 0);
+  const v = sum("visits"), p = sum("igPlays"), f = sum("igDone");
+  const rate = (a, b) => b ? Math.round(a / b * 100) + "%" : "—";
+  $("#ov-bio").innerHTML = `<div class="funnel">
+      <div><span>Link visits</span><b>${fmt(v)}</b><small></small></div>
+      <div><span>Started a game</span><b>${fmt(p)}</b><small>${rate(p, v)} of visits</small></div>
+      <div><span>Finished a game</span><b>${fmt(f)}</b><small>${rate(f, p)} of starts</small></div></div>
+    <div class="bio-link"><code>${BIO_LINK}</code><button class="btn" id="bio-copy">Copy</button></div>
+    <p class="muted small">Use this as the link in your Instagram bio. It opens the game and counts the visit.${stats.game && stats.game.error ? " Couldn't reach the game's counter just now." : ""}</p>`;
+  $("#bio-copy").onclick = () => navigator.clipboard.writeText("https://" + BIO_LINK).then(() => toast("Link copied"), () => toast("Couldn't copy"));
+}
+
 /* ---------- overview ---------- */
 const ENG = [
   { key: "like_count", name: "Likes", color: "var(--s1)" },
@@ -321,6 +370,7 @@ function renderOverview() {
     ${rd < 5 ? `<p class="muted" style="margin-top:12px">Running low. <button class="link" data-goto="create">Make more</button></p>` : ""}`;
 
   rhythmChart($("#ch-rhythm"));
+  bioPanel();
 
   const top = ms.slice().sort((a, b) => (b.views ?? b.like_count ?? 0) - (a.views ?? a.like_count ?? 0)).slice(0, 10);
   $("#ov-top").innerHTML = top.length ? `<table><thead><tr><th>Reel</th><th>Status</th><th>Posted</th><th>Views</th><th>Reach</th><th>Likes</th><th>Comments</th><th>Shares</th><th>Saves</th><th>Eng. rate</th></tr></thead><tbody>${top.map((m) => {
@@ -1237,3 +1287,9 @@ addEventListener("drop", async (e) => {
 // charts are drawn at their real pixel width, so redraw them when the window is resized
 let chartResize = 0;
 addEventListener("resize", () => { clearTimeout(chartResize); chartResize = setTimeout(() => { if (page === "overview" && loaded) renderOverview(); }, 150); });
+
+// a poster or thumbnail that can't load shows as an empty tile instead of a broken-image icon
+document.addEventListener("error", (e) => {
+  const img = e.target;
+  if (img.tagName === "IMG" && !img.classList.contains("noimg")) { img.classList.add("noimg"); img.removeAttribute("src"); img.alt = ""; }
+}, true);

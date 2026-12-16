@@ -587,3 +587,19 @@ body.remote #phone-open, body.remote #quit, body.remote #upd, body.remote #d-fol
 .drop-veil > div { display: grid; justify-items: center; gap: 8px; padding: 32px 48px; border: 1.5px dashed var(--line-strong); border-radius: 16px; background: var(--panel); }
 .drop-veil svg { width: 28px; height: 28px; fill: none; stroke: var(--text); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .drop-veil span { color: var(--muted); font-size: 13px; }
+
+/* bio link */
+.funnel { display: grid; gap: 4px; }
+.funnel > div { display: grid; grid-template-columns: 1fr auto; align-items: baseline; gap: 0 12px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.funnel span { color: var(--muted); }
+.funnel b { font-size: 22px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.funnel small { grid-column: 1 / -1; color: var(--faint); font-size: 12px; }
+.funnel small:empty { display: none; }
+.bio-link { display: flex; align-items: center; gap: 8px; margin: 16px 0 8px; padding: 4px 4px 4px 12px; border: 1px solid var(--line-strong); border-radius: 10px; }
+.bio-link code { flex: 1; font-size: 12.5px; word-break: break-all; }
+
+/* undo toast, missing images */
+.toast.act { pointer-events: auto; display: flex; align-items: center; gap: 12px; padding: 6px 6px 6px 14px; }
+.toast-undo { background: transparent; color: var(--bg); border: 1px solid rgb(0 0 0 / .2); border-radius: 6px; padding: 4px 10px; font: inherit; font-weight: 600; cursor: pointer; }
+.toast-undo:hover { background: rgb(0 0 0 / .08); }
+img.noimg { background: var(--panel-2); color: transparent; }
