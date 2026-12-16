@@ -1126,23 +1126,112 @@ document.addEventListener("keydown", (e) => {
 });
 
 // ---------- import ----------
-$("#import-btn").addEventListener("click", () => $("#import-file").click());
-$("#import-file").addEventListener("change", async (e) => {
-  const f = e.target.files[0];
-  e.target.value = "";
-  if (!f) return;
-  const btn = $("#import-btn");
-  btn.disabled = true;
-  toast(`Importing ${f.name}…`);
+// Three ways in: one click on what's sitting in Downloads/Desktop, the Import button (one or more zips),
+// or dropping zips or unzipped folders anywhere on the window.
+let importBusy = false, found = [];
+function importDone(results) {
+  const added = results.flatMap((d) => d.added || []), skipped = results.flatMap((d) => d.skipped || []);
+  toast(added.length ? `Added ${added.length} video${added.length > 1 ? "s" : ""}${skipped.length ? ` · ${skipped.length} already in the library` : ""}`
+    : skipped.length ? "Those videos are already in your library" : "Nothing to import");
+  if (added.length) { setPage("library"); setFilter("todo"); }
+  refresh(true); scanImports();
+}
+async function runImport(label, jobs) {
+  if (importBusy) return toast("Still importing, one moment");
+  importBusy = true; $("#import-btn").disabled = true;
+  const results = [];
   try {
-    const r = await fetch("/api/import", { method: "POST", headers: { "Content-Type": "application/zip" }, body: f });
-    const d = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(d.error || `Import failed (${r.status})`);
-    const n = d.added.length, sk = d.skipped.length;
-    toast(n ? `Added ${n} video${n > 1 ? "s" : ""}${sk ? ` · ${sk} already in the library` : ""}. They're ready to schedule.` : sk ? "Those videos are already in your library." : "Nothing to import.");
-    setFilter("todo");
-    refresh(true);
-  } catch (err) { toast(err.message); } finally { btn.disabled = false; }
+    for (let i = 0; i < jobs.length; i++) {
+      toast(jobs.length > 1 ? `Importing ${i + 1} of ${jobs.length}…` : `Importing ${label}…`);
+      const r = await jobs[i]();
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || `Import failed (${r.status})`);
+      results.push(d);
+    }
+    importDone(results);
+  } catch (err) { toast(err.message); if (results.length) refresh(true); }
+  finally { importBusy = false; $("#import-btn").disabled = false; }
+}
+const postZip = (blob) => () => fetch("/api/import", { method: "POST", headers: { "Content-Type": "application/zip" }, body: blob });
+const postPath = (path) => () => fetch("/api/import/path", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path }) });
+
+async function scanImports() {
+  try { found = (await api("/api/import/scan")).found || []; } catch { found = []; }
+  const n = found.reduce((s, f) => s + f.new, 0);
+  $("#nav-import").textContent = n ? String(n) : "";
+  const box = $("#import-found");
+  box.hidden = !found.length;
+  box.innerHTML = found.length ? `<div class="if-h"><b>New videos found</b><span class="muted">${n} not in your library yet</span>${found.length > 1 ? `<button class="primary" data-imp-all>Import all</button>` : ""}</div>` +
+    found.map((f, i) => `<div class="if-row"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${f.kind === "zip" ? '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M10 7h1M10 10h1M10 13h1"/>' : '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>'}</svg>
+      <span class="if-name">${esc(f.name)}</span><span class="muted">${f.new === f.total ? `${f.new} videos` : `${f.new} new of ${f.total}`} · ${esc(f.where)}</span>
+      <button class="${found.length > 1 ? "btn" : "primary"}" data-imp="${i}">Import</button></div>`).join("") : "";
+}
+$("#import-found").addEventListener("click", (e) => {
+  const one = e.target.closest("[data-imp]"), all = e.target.closest("[data-imp-all]");
+  if (one) { const f = found[+one.dataset.imp]; runImport(f.name, [postPath(f.path)]); }
+  if (all) runImport("everything", found.map((f) => postPath(f.path)));
+});
+addEventListener("focus", scanImports);
+setInterval(() => { if (!document.hidden) scanImports(); }, 20000);
+scanImports();
+
+$("#import-btn").addEventListener("click", () => $("#import-file").click());
+$("#import-file").addEventListener("change", (e) => {
+  const files = [...e.target.files];
+  e.target.value = "";
+  if (files.length) runImport(files[0].name, files.map(postZip));
+});
+
+// Dropped folders are packed into a plain (uncompressed) zip in the browser, then sent like any zip.
+const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function crc32(buf) { let c = 0xffffffff; for (let i = 0; i < buf.length; i++) c = CRC[(c ^ buf[i]) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; }
+async function packZip(files) {
+  const enc = new TextEncoder(), parts = [], central = [];
+  let off = 0;
+  for (const { path, file } of files) {
+    const name = enc.encode(path), data = new Uint8Array(await file.arrayBuffer()), crc = crc32(data);
+    const h = new DataView(new ArrayBuffer(30));
+    [[0, 0x04034b50, 4], [4, 20, 2], [14, crc, 4], [18, data.length, 4], [22, data.length, 4], [26, name.length, 2]].forEach(([o, v, n]) => n === 4 ? h.setUint32(o, v, true) : h.setUint16(o, v, true));
+    const c = new DataView(new ArrayBuffer(46));
+    [[0, 0x02014b50, 4], [4, 20, 2], [6, 20, 2], [16, crc, 4], [20, data.length, 4], [24, data.length, 4], [28, name.length, 2], [42, off, 4]].forEach(([o, v, n]) => n === 4 ? c.setUint32(o, v, true) : c.setUint16(o, v, true));
+    parts.push(h, name, data); central.push(c, name);
+    off += 30 + name.length + data.length;
+  }
+  const size = central.reduce((s, x) => s + x.byteLength, 0), end = new DataView(new ArrayBuffer(22));
+  [[0, 0x06054b50, 4], [8, files.length, 2], [10, files.length, 2], [12, size, 4], [16, off, 4]].forEach(([o, v, n]) => n === 4 ? end.setUint32(o, v, true) : end.setUint16(o, v, true));
+  return new Blob([...parts, ...central, end], { type: "application/zip" });
+}
+async function walk(entry, prefix, out, depth = 0) {
+  if (entry.isFile) {
+    if (/^(reel\.json|video\.mp4|poster\.jpg)$/.test(entry.name)) out.push({ path: prefix + entry.name, file: await new Promise((ok, no) => entry.file(ok, no)) });
+    return;
+  }
+  if (depth > 3) return;
+  const reader = entry.createReader();
+  for (;;) {
+    const batch = await new Promise((ok, no) => reader.readEntries(ok, no));
+    if (!batch.length) break;
+    for (const e of batch) await walk(e, prefix + entry.name + "/", out, depth + 1);
+  }
+}
+const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes("Files") && !dragId;
+let veilT = 0;
+addEventListener("dragover", (e) => {
+  if (!hasFiles(e)) return;
+  e.preventDefault(); e.dataTransfer.dropEffect = "copy";
+  $("#drop-veil").hidden = false; clearTimeout(veilT); veilT = setTimeout(() => $("#drop-veil").hidden = true, 200);
+});
+addEventListener("drop", async (e) => {
+  if (!hasFiles(e)) return;
+  e.preventDefault(); $("#drop-veil").hidden = true;
+  const entries = [...e.dataTransfer.items].map((it) => it.webkitGetAsEntry && it.webkitGetAsEntry()).filter(Boolean);
+  const jobs = [];
+  for (const en of entries) {
+    if (en.isFile && /\.zip$/i.test(en.name)) jobs.push(postZip(await new Promise((ok, no) => en.file(ok, no))));
+    else if (en.isDirectory) { const out = []; await walk(en, "", out); if (out.length) jobs.push(async () => postZip(await packZip(out))()); }
+  }
+  if (!jobs.length) return toast("Drop a .zip or a folder of Fragle videos");
+  runImport(entries[0].name, jobs);
 });
 
 // charts are drawn at their real pixel width, so redraw them when the window is resized

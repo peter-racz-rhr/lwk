@@ -414,28 +414,76 @@ def refresh_posters():
 
 # ---------- import ----------
 IMPORT_FILES = ("reel.json", "video.mp4", "poster.jpg")
+IMPORT_DIRS = [os.path.join(os.path.expanduser("~"), d) for d in ("Downloads", "Desktop")]
 
 
-def import_zip(data):
-    """Adds the videos in a .zip (folders with reel.json + video.mp4, like library/) to the library."""
-    try:
-        z = zipfile.ZipFile(io.BytesIO(data))
-    except zipfile.BadZipFile:
-        raise ValueError("That isn't a .zip file.")
-    names = set(z.namelist())
-    folders = sorted({n[:-len("reel.json")] for n in names if n.endswith("reel.json") and not n.startswith("__MACOSX")})
-    added, skipped = [], []
-    for folder in folders:
-        vid = folder.rstrip("/").split("/")[-1]
-        if not re.fullmatch(r"[\w-]{1,60}", vid) or vid.startswith("_") or folder + "video.mp4" not in names:
-            skipped.append(vid or folder)
+class _ZipSrc:
+    """A .zip seen as a set of paths ("38-goth/reel.json") that can be opened."""
+    def __init__(self, f):
+        try:
+            self.z = zipfile.ZipFile(f)
+        except zipfile.BadZipFile:
+            raise ValueError("That isn't a .zip file.")
+        self.names = {n for n in self.z.namelist() if not n.startswith("__MACOSX")}
+
+    def open(self, name):
+        return self.z.open(name)
+
+    def close(self):
+        self.z.close()
+
+
+class _DirSrc:
+    """An unzipped folder, same shape as _ZipSrc. Looks three levels deep (Windows "Extract all" adds one)."""
+    def __init__(self, root):
+        self.root, self.names = root, set()
+        base, seen = root.rstrip("\\/").count(os.sep), 0
+        for d, subs, files in os.walk(root):
+            seen += len(files) + len(subs)
+            if d.count(os.sep) - base >= 3 or seen > 5000:  # not a Fragle folder: don't crawl it
+                subs[:] = []
+            for f in files:
+                if f in IMPORT_FILES:
+                    self.names.add(os.path.relpath(os.path.join(d, f), root).replace(os.sep, "/"))
+
+    def open(self, name):
+        return open(os.path.join(self.root, *name.split("/")), "rb")
+
+    def close(self):
+        pass
+
+
+def _src_for(path):
+    return _DirSrc(path) if os.path.isdir(path) else _ZipSrc(path)
+
+
+def _video_folders(names):
+    """(folder prefix, video id) for every folder that has both reel.json and video.mp4."""
+    out = []
+    for n in sorted(names):
+        if not n.endswith("reel.json"):
             continue
+        folder = n[:-len("reel.json")]
+        vid = folder.rstrip("/").split("/")[-1]
+        if folder + "video.mp4" in names and re.fullmatch(r"[\w-]{1,60}", vid) and not vid.startswith("_"):
+            out.append((folder, vid))
+    return out
+
+
+def import_source(src):
+    """Copies every new video in a zip or folder into the library. Videos already there are skipped."""
+    folders = _video_folders(src.names)
+    if not folders:
+        raise ValueError("No Fragle videos in there (each needs a folder with reel.json and video.mp4).")
+    added, skipped = [], []
+    for folder, vid in folders:
         if os.path.exists(os.path.join(LIB, vid)):
-            skipped.append(vid)  # already in the library
+            skipped.append(vid)
             continue
         try:
-            reel = json.loads(z.read(folder + "reel.json").decode("utf-8"))
-        except (ValueError, UnicodeDecodeError):
+            with src.open(folder + "reel.json") as f:
+                reel = json.loads(f.read().decode("utf-8"))
+        except (ValueError, UnicodeDecodeError, OSError):
             skipped.append(vid)
             continue
         for k in ("posted", "posted_at", "scheduled_at", "media_id", "permalink", "post_error"):
@@ -446,9 +494,9 @@ def import_zip(data):
         shutil.rmtree(tmp, ignore_errors=True)
         os.makedirs(tmp)
         for f in IMPORT_FILES[1:]:
-            if folder + f in names:
-                with z.open(folder + f) as src, open(os.path.join(tmp, f), "wb") as dst:
-                    shutil.copyfileobj(src, dst)
+            if folder + f in src.names:
+                with src.open(folder + f) as a, open(os.path.join(tmp, f), "wb") as b:
+                    shutil.copyfileobj(a, b, 1024 * 1024)
         if not os.path.exists(os.path.join(tmp, "poster.jpg")):
             subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", "4", "-i", os.path.join(tmp, "video.mp4"), "-frames:v", "1",
                             "-vf", "scale=540:-1", "-q:v", "3", os.path.join(tmp, "poster.jpg")], capture_output=True)
@@ -457,9 +505,71 @@ def import_zip(data):
             json.dump(reel, f, ensure_ascii=False, indent=1)
         os.replace(tmp, os.path.join(LIB, vid))
         added.append(vid)
-    if not folders:
-        raise ValueError("No Fragle videos in that .zip (each needs a folder with reel.json and video.mp4).")
     return added, skipped
+
+
+def import_zip(data):
+    src = _ZipSrc(io.BytesIO(data))
+    try:
+        return import_source(src)
+    finally:
+        src.close()
+
+
+def import_path(path):
+    src = _src_for(path)
+    try:
+        return import_source(src)
+    finally:
+        src.close()
+
+
+_scan_cache = {}  # path -> (mtime, video ids): a zip or folder is only opened again when it changes
+
+
+def _videos_in(e):
+    mt = e.stat().st_mtime
+    hit = _scan_cache.get(e.path)
+    if hit and hit[0] == mt:
+        return hit[1]
+    try:
+        src = _src_for(e.path)
+        try:
+            vids = [v for _, v in _video_folders(src.names)]
+        finally:
+            src.close()
+    except (OSError, ValueError, zipfile.BadZipFile):
+        vids = []
+    _scan_cache[e.path] = (mt, vids)
+    return vids
+
+
+def find_imports():
+    """Zips and folders in Downloads and Desktop that hold videos not yet in the library, newest first."""
+    have = set(os.listdir(LIB)) if os.path.isdir(LIB) else set()
+    found, seen = [], set()
+    for base in IMPORT_DIRS:
+        try:
+            entries = sorted((e for e in os.scandir(base) if not e.name.startswith(".")), key=lambda e: -e.stat().st_mtime)[:150]
+        except OSError:
+            continue
+        for e in entries:
+            try:
+                is_zip = e.is_file() and e.name.lower().endswith(".zip") and e.stat().st_size < 4 * 1024 ** 3
+                if not (is_zip or e.is_dir()):
+                    continue
+                vids = _videos_in(e)
+            except OSError:
+                continue
+            new = [v for v in vids if v not in have]
+            key = tuple(sorted(new))
+            if not new or key in seen:  # the zip and the folder Windows unzipped it to: list once
+                continue
+            seen.add(key)
+            found.append({"path": e.path, "name": e.name[:-4] if is_zip else e.name, "kind": "zip" if is_zip else "folder",
+                          "where": os.path.basename(base), "new": len(new), "total": len(vids), "mtime": e.stat().st_mtime})
+    found.sort(key=lambda x: -x["mtime"])
+    return found[:8]
 
 
 # ---------- phone access ----------
@@ -635,6 +745,8 @@ class Handler(SimpleHTTPRequestHandler):
             return super().do_GET()
         if path == "/api/stats":
             return self.send_json({**load_stats(), **stats_state})
+        if path == "/api/import/scan":
+            return self.send_json({"found": [] if self.is_phone() else [{k: f[k] for k in ("path", "name", "kind", "where", "new", "total")} for f in find_imports()]})
         if path == "/api/state":
             with lock:
                 js = [dict(j) for j in jobs[-20:]]
@@ -658,8 +770,17 @@ class Handler(SimpleHTTPRequestHandler):
         if not self.allowed_origin():
             return self.send_json({"error": "forbidden"}, 403)
         path = urlparse(self.path).path
-        if self.is_phone() and (path in ("/api/quit", "/api/update") or path.startswith("/api/phone") or path.endswith("/reveal-folder")):
+        if self.is_phone() and (path in ("/api/quit", "/api/update", "/api/import/path") or path.startswith("/api/phone") or path.endswith("/reveal-folder")):
             return self.send_json({"error": "Do this on the PC."}, 403)
+        if path == "/api/import/path":
+            want = (self.body() or {}).get("path")
+            if not any(f["path"] == want for f in find_imports()):  # only what the scan offered
+                return self.send_json({"error": "That file isn't in Downloads or on the Desktop any more."}, 400)
+            try:
+                added, skipped = import_path(want)
+            except (ValueError, OSError) as e:
+                return self.send_json({"error": str(e)}, 400)
+            return self.send_json({"ok": True, "added": added, "skipped": skipped})
         if path == "/api/import":
             n = int(self.headers.get("Content-Length") or 0)
             if n <= 0 or n > 1500 * 1024 * 1024:

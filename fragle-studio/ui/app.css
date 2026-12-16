@@ -573,3 +573,17 @@ body.remote #phone-open, body.remote #quit, body.remote #upd, body.remote #d-fol
 .ev .tick .ico { width: 10px; height: 10px; stroke-width: 2.2; }
 .grip .ico { fill: currentColor; stroke: none; }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+/* import */
+.import-found { border: 1px solid var(--line-strong); border-radius: 12px; background: var(--panel); margin-bottom: 16px; overflow: hidden; }
+.import-found .if-h { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+.import-found .if-h button { margin-left: auto; }
+.import-found .if-row { display: flex; align-items: center; gap: 12px; padding: 8px 16px; min-height: 48px; }
+.import-found .if-row + .if-row { border-top: 1px solid var(--line); }
+.import-found .if-row .ico { color: var(--muted); flex: none; }
+.import-found .if-name { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.import-found .if-row button { margin-left: auto; }
+.drop-veil { position: fixed; inset: 0; z-index: 90; display: grid; place-items: center; background: rgb(0 0 0 / .6); pointer-events: none; }
+.drop-veil > div { display: grid; justify-items: center; gap: 8px; padding: 32px 48px; border: 1.5px dashed var(--line-strong); border-radius: 16px; background: var(--panel); }
+.drop-veil svg { width: 28px; height: 28px; fill: none; stroke: var(--text); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.drop-veil span { color: var(--muted); font-size: 13px; }
