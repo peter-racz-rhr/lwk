@@ -253,11 +253,11 @@ function renderOverview() {
   });
   const series = hasInsights() ? ENG : ENG.slice(0, 2);
   $("#eng-legend").innerHTML = series.map((s) => `<span><i style="background:${s.color}"></i>${s.name}</span>`).join("");
-  stackChart($("#ch-eng"), rows, series, ig.connected ? "No Reels yet." : "Connect Instagram to see likes, comments, shares and saves.");
+  stackChart($("#ch-eng"), rows, series, ig.connected ? "No Reels yet." : "Connect Instagram to see likes, comments, shares and saves");
 
   const fol = $("#ch-fol");
   const pts = hist.filter((h) => h.followers != null).map((h) => ({ v: h.followers, label: new Date(h.date + "T12:00").toLocaleDateString(undefined, { month: "short", day: "numeric" }) }));
-  if (!ig.connected) fol.innerHTML = `<div class="chart-empty">Connect Instagram to track followers.</div>`;
+  if (!ig.connected) fol.innerHTML = `<div class="chart-empty">Connect Instagram to track followers</div>`;
   else if (pts.length < 2) fol.innerHTML = `<div class="chart-empty"><div><div class="hero-n">${fmt(acc.followers_count)}</div><p class="muted">followers now. The line starts growing tomorrow: the app saves a snapshot every day it's open.</p></div></div>`;
   else lineChart(fol, pts.slice(-60));
 
@@ -383,7 +383,7 @@ function renderWeek() {
     const evs = layoutDay(items).map((it) => {
       const v = it.v, cls = evKind(it), drag = it.kind === "sched" && cls !== "posting";
       return `<div class="ev ${cls} ${it.n > 1 ? "narrow" : ""}" role="button" tabindex="0" data-open="${esc(v.id)}" ${drag ? `draggable="true" data-drag="${esc(v.id)}"` : ""}
-        style="top:${it.top}px;left:calc(${it.c / it.n * 100}% + 2px);width:calc(${100 / it.n}% - 6px)" title="${esc(hm(it.t) + " · " + v.hook)}">${drag ? `<span class="tick" aria-hidden="true">✓</span>` : ""}<img src="${esc(v.poster)}" alt=""><div><span class="t">${esc(v.hook)}</span><b>${hm(it.t)}${cls === "posted" ? " · posted" : cls === "posting" ? " · posting" : cls === "late" ? " · overdue" : ""}${drag && cloudIds().includes(v.id) ? '<span class="cl" title="Uploaded to the cloud poster">☁</span>' : ""}</b></div></div>`;
+        style="top:${it.top}px;left:calc(${it.c / it.n * 100}% + 2px);width:calc(${100 / it.n}% - 6px)" title="${esc(hm(it.t) + " · " + v.hook)}">${drag ? `<span class="tick" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>` : ""}<img src="${esc(v.poster)}" alt=""><div><span class="t">${esc(v.hook)}</span><b>${hm(it.t)}${cls === "posted" ? " · posted" : cls === "posting" ? " · posting" : cls === "late" ? " · overdue" : ""}${drag && cloudIds().includes(v.id) ? '<span class="cl" title="Uploaded to the cloud poster"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 18a4 4 0 0 1-.5-7.97A6 6 0 0 1 18 9a4.5 4.5 0 0 1-.5 9z"/></svg></span>' : ""}</b></div></div>`;
     }).join("");
     const nowLine = k === todayK ? `<div class="now-line" style="top:${(new Date().getHours() * 60 + new Date().getMinutes()) / 60 * HOUR}px"></div>` : "";
     body += `<div class="daycol ${past ? "past" : ""} ${k === todayK ? "today" : ""}" data-day="${i}">${evs}${nowLine}</div>`;
@@ -446,13 +446,13 @@ function renderCloud() {
   } else if (c.on) {
     const n = (c.uploaded || []).length;
     const waiting = scheduled().filter((v) => !(c.uploaded || []).includes(v.id)).length;
-    box.innerHTML = `<b>☁ Cloud posting is on</b><p>Posts go out even when this PC is off. ${n} scheduled video${n === 1 ? " is" : "s are"} in the cloud${waiting && !c.progress ? `, ${waiting} still to upload` : ""}.</p>
+    box.innerHTML = `<b><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 18a4 4 0 0 1-.5-7.97A6 6 0 0 1 18 9a4.5 4.5 0 0 1-.5 9z"/></svg>Cloud posting is on</b><p>Posts go out even when this PC is off. ${n} scheduled video${n === 1 ? " is" : "s are"} in the cloud${waiting && !c.progress ? `, ${waiting} still to upload` : ""}.</p>
       ${c.progress ? `<div class="row-c"><span class="bars busy" aria-hidden="true"><i></i><i></i><i></i></span><p><b style="display:inline">${esc(c.progress)}…</b> Keep the app open until this finishes.</p></div>` : ""}
       <p class="small">Synced ${esc(ago(c.last_sync))} · poster checked ${esc(ago(c.last_run))}</p>
       ${!c.progress ? `<button class="btn sm" id="cloud-sync" style="align-self:flex-start">Sync now</button>` : ""}
       ${c.error ? `<p class="su-err">${esc(c.error)}</p>` : ""}<button class="link" id="cloud-off" style="align-self:flex-start;padding:0">Turn off</button>`;
   } else {
-    box.innerHTML = `<b>☁ Post with your PC off</b><p>Put the poster on your free Cloudflare account. You log in once; after that it just runs.</p>
+    box.innerHTML = `<b><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 18a4 4 0 0 1-.5-7.97A6 6 0 0 1 18 9a4.5 4.5 0 0 1-.5 9z"/></svg>Post with your PC off</b><p>Put the poster on your free Cloudflare account. One login, then it runs on its own.</p>
       ${su.error ? `<p class="su-err">${esc(su.error)}</p>` : ""}
       ${ig.connected ? `<button class="primary" id="cloud-on">${su.error ? "Try again" : "Turn on cloud posting"}</button>` : `<p class="small">Connect Instagram first.</p>`}`;
   }
@@ -482,8 +482,8 @@ function renderTray() {
   $("#tray-n").textContent = ready().length;
   $("#tray-list").innerHTML = list.length ? list.map((v) => `
     <div class="drag" draggable="true" data-drag="${esc(v.id)}" data-open="${esc(v.id)}" tabindex="0" title="Drag onto the calendar">
-      <img src="${esc(v.poster)}" alt=""><div>${v.post_error ? `<b class="fail">#${esc(num(v))} · last post failed</b>` : `<b>#${esc(num(v))}</b>`}<span>${esc(v.hook)}</span></div><span class="grip" aria-hidden="true">⋮⋮</span>
-    </div>`).join("") : `<p class="empty-s">${q ? "No match." : "Everything is on the calendar. Make more on the Create page."}</p>`;
+      <img src="${esc(v.poster)}" alt=""><div>${v.post_error ? `<b class="fail">#${esc(num(v))} · last post failed</b>` : `<b>#${esc(num(v))}</b>`}<span>${esc(v.hook)}</span></div><span class="grip" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="6" r=".8"/><circle cx="15" cy="6" r=".8"/><circle cx="9" cy="12" r=".8"/><circle cx="15" cy="12" r=".8"/><circle cx="9" cy="18" r=".8"/><circle cx="15" cy="18" r=".8"/></svg></span>
+    </div>`).join("") : `<p class="empty-s">${q ? "No match." : "Everything is on the calendar. Ask the assistant for more videos."}</p>`;
 }
 $("#tray-q").addEventListener("input", renderTray);
 function calStep(n) {
@@ -1048,7 +1048,7 @@ function renderShell() {
   sp.hidden = !c.on;
   if (c.on) { sp.textContent = c.progress ? c.progress : c.error ? "Cloud: problem" : "Cloud posting on"; sp.className = "sync-pill" + (c.error ? " bad" : c.progress ? " busy" : ""); }
   const h = new Date().getHours();
-  $("#greet").textContent = (h < 5 ? "Up late?" : h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening") + (ig.connected ? "" : "");
+
 }
 const WIDE = () => matchMedia("(min-width: 1280px)").matches;
 let agentPref = null;
