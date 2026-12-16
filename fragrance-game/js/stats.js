@@ -2,7 +2,7 @@
 // Paste the site token from Cloudflare (Analytics & Logs > Web Analytics) between the quotes.
 // While it is empty, nothing loads and nothing is counted.
 (function () {
-  var TOKEN = "";
+  var TOKEN = "426f7ab2717541f2a2748c303c965323";
   if (!TOKEN) return;
   var s = document.createElement("script");
   s.defer = true;
