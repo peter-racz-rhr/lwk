@@ -72,12 +72,16 @@
 
     <!-- ===== Calendar ===== -->
     <section class="page" id="page-posts" aria-labelledby="po-h" hidden>
-      <header class="page-h">
-        <div><h2 id="po-h">Calendar</h2><p class="muted" id="po-sub">Drag a video onto the calendar. Drop it on the exact time, in 15-minute steps.</p></div>
+      <header class="page-h cal-top">
+        <div class="cal-title">
+          <button class="btn" id="cal-today">Today</button>
+          <div class="cal-arrows"><button class="ibtn" id="cal-prev" aria-label="Previous"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button><button class="ibtn" id="cal-next" aria-label="Next"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button></div>
+          <h2 id="po-h"><span id="cal-range"></span></h2>
+        </div>
         <div class="cal-nav">
+          <span class="cal-legend"><i class="lg-s"></i>Scheduled<i class="lg-p"></i>Posted<i class="lg-l"></i>Overdue</span>
           <button class="btn" id="sel-mode" aria-pressed="false">Select</button>
-          <div class="seg"><button class="btn icon-btn" id="cal-prev" aria-label="Previous week">‹</button><button class="btn" id="cal-today">Today</button><button class="btn icon-btn" id="cal-next" aria-label="Next week">›</button></div>
-          <span class="cal-range" id="cal-range"></span>
+          <div class="seg" role="group" aria-label="Calendar view"><button class="btn" data-view="week" aria-pressed="true">Week</button><button class="btn" data-view="month" aria-pressed="false">Month</button></div>
         </div>
       </header>
       <div class="sel-bar" id="sel-bar" hidden>
@@ -90,8 +94,8 @@
       </div>
       <div class="cal-layout">
         <div class="cal" id="cal">
-          <div class="cal-head" id="cal-head"></div>
-          <div class="cal-scroll" id="cal-scroll"><div class="cal-body" id="cal-body"></div></div>
+          <div class="cal-scroll" id="cal-scroll"><div class="cal-head" id="cal-head"></div><div class="cal-body" id="cal-body"></div></div>
+          <div class="cal-month" id="cal-month" hidden></div>
         </div>
         <aside class="tray" id="tray">
           <div class="cloud" id="cloud"></div>

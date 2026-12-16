@@ -6,6 +6,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 let state = { videos: [], jobs: [], checks: {}, ig: {}, posting: {} };
 let stats = {};
 let page = "overview";
+let agentReady = false; // the assistant panel code runs after the first setPage
 let filter = "all";
 let loaded = false;
 let current = null;
@@ -294,7 +295,7 @@ $("#ov-refresh").addEventListener("click", async (e) => {
 async function loadStats() { try { stats = await api("/api/stats"); if (loaded) render(); } catch {} }
 
 /* ---------- posts calendar ---------- */
-const HOUR = 52;
+const HOUR = 56;
 let weekStart = (() => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return d; })();
 let calScrolled = false;
 const dayDate = (i) => { const d = new Date(weekStart); d.setDate(d.getDate() + i); return d; };
@@ -308,7 +309,7 @@ function renderSel() {
   $("#cal").classList.toggle("selecting", selecting);
   $("#sel-n").textContent = `${selected.size} selected`;
   $("#sel-remove").disabled = !selected.size;
-  $$(".ev[data-open]").forEach((el) => el.classList.toggle("sel", selected.has(el.dataset.open)));
+  $$(".ev[data-open], .mev[data-open]").forEach((el) => el.classList.toggle("sel", selected.has(el.dataset.open)));
 }
 function setSelecting(on) { selecting = on; if (!on) selected.clear(); renderSel(); }
 $("#sel-mode").addEventListener("click", () => setSelecting(!selecting));
@@ -330,41 +331,107 @@ $("#sel-remove").addEventListener("click", async () => {
   refresh(true);
 });
 
+const EVH = HOUR * .75; // a post block is drawn 45 minutes tall
+let calView = (() => { try { return localStorage.getItem("fragle-calview") === "month" ? "month" : "week"; } catch { return "week"; } })();
+let monthStart = (() => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1); })();
+const cloudIds = () => (state.cloud || {}).uploaded || [];
+function calItems() {
+  return [...scheduled().map((v) => ({ v, t: v.scheduled_at, kind: "sched" })),
+          ...posted().filter((v) => v.posted_at).map((v) => ({ v, t: v.posted_at, kind: "posted" }))].sort((a, b) => a.t - b.t);
+}
+function evKind(it) {
+  const p = isPosting(it.v);
+  return it.kind === "posted" ? "posted" : p ? "posting" : it.t < now() ? "late" : "";
+}
+// side-by-side columns for posts whose blocks overlap, like Google Calendar
+function layoutDay(items) {
+  const out = []; let cluster = [], cols = [], end = -1;
+  const flush = () => { cluster.forEach((x) => x.n = cols.length); cluster = []; cols = []; };
+  for (const it of items) {
+    const d = new Date(it.t * 1000), top = (d.getHours() * 60 + d.getMinutes()) / 60 * HOUR;
+    if (top >= end) flush();
+    let c = cols.findIndex((b) => b <= top);
+    if (c < 0) { c = cols.length; cols.push(0); }
+    cols[c] = top + EVH; end = Math.max(end, top + EVH);
+    const x = { ...it, top, c }; cluster.push(x); out.push(x);
+  }
+  flush();
+  return out;
+}
 function renderCalendar() {
+  $$(".seg [data-view]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.view === calView)));
+  $("#cal-scroll").hidden = calView !== "week";
+  $("#cal-month").hidden = calView !== "month";
+  $("#cal").classList.toggle("month", calView === "month");
+  if (calView === "month") renderMonth(); else renderWeek();
+  renderSel();
+  renderTray();
+}
+function renderWeek() {
   const end = dayDate(6);
-  const same = weekStart.getMonth() === end.getMonth();
-  $("#cal-range").textContent = `${weekStart.toLocaleDateString(undefined, { month: "short", day: "numeric" })} – ${end.toLocaleDateString(undefined, same ? { day: "numeric" } : { month: "short", day: "numeric" })}`;
-  const sch = scheduled(), pst = posted().filter((v) => v.posted_at);
-  let head = `<div></div>`, body = `<div class="hours">${Array.from({ length: 24 }, (_, h) => h ? `<span style="top:${h * HOUR}px">${pad(h)}:00</span>` : "").join("")}</div>`;
-  const todayK = dayKey(now());
+  const f = (d, o) => d.toLocaleDateString(undefined, o);
+  $("#cal-range").textContent = weekStart.getMonth() === end.getMonth() ? f(weekStart, { month: "long", year: "numeric" })
+    : weekStart.getFullYear() === end.getFullYear() ? `${f(weekStart, { month: "short" })} – ${f(end, { month: "short", year: "numeric" })}`
+    : `${f(weekStart, { month: "short", year: "numeric" })} – ${f(end, { month: "short", year: "numeric" })}`;
+  const all = calItems(), todayK = dayKey(now());
+  let head = `<div class="tz">${esc(Intl.DateTimeFormat().resolvedOptions().timeZone.split("/").pop().replace(/_/g, " "))}</div>`;
+  let body = `<div class="hours">${Array.from({ length: 24 }, (_, h) => h ? `<span style="top:${h * HOUR}px">${pad(h)}:00</span>` : "").join("")}</div>`;
   for (let i = 0; i < 7; i++) {
-    const d = dayDate(i), ts = d.getTime() / 1000, k = dayKey(ts);
-    const items = [...sch.filter((v) => dayKey(v.scheduled_at) === k).map((v) => ({ v, t: v.scheduled_at, kind: "sched" })),
-                   ...pst.filter((v) => dayKey(v.posted_at) === k).map((v) => ({ v, t: v.posted_at, kind: "posted" }))].sort((a, b) => a.t - b.t);
-    head += `<div class="${k === todayK ? "today" : ""}">${d.toLocaleDateString(undefined, { weekday: "short" })} <b>${d.getDate()}</b>${items.length ? `<small>${items.length}</small>` : ""}</div>`;
-    let evs = "", lastEnd = -1, shift = false;
-    for (const it of items) {
-      const dt = new Date(it.t * 1000), min = dt.getHours() * 60 + dt.getMinutes(), top = min / 60 * HOUR;
-      shift = top < lastEnd ? !shift : false;
-      lastEnd = top + HOUR * .75;
-      const v = it.v, p = isPosting(v), late = it.kind === "sched" && it.t < now() && !p;
-      const cls = it.kind === "posted" ? "posted" : p ? "posting" : late ? "late" : "";
-      evs += `<div class="ev ${cls}" role="button" tabindex="0" data-open="${esc(v.id)}" ${it.kind === "sched" && !p ? `draggable="true" data-drag="${esc(v.id)}"` : ""}
-        style="top:${top}px;${shift ? "left:50%;" : ""}" title="${esc(hm(it.t) + " · " + v.hook)}">${it.kind === "sched" && !p ? `<span class="tick" aria-hidden="true">✓</span>` : ""}<img src="${esc(v.poster)}" alt=""><div><b>${hm(it.t)}${it.kind === "posted" ? " ✓" : p ? " · posting" : late ? " · overdue" : ""}${it.kind === "sched" && ((state.cloud || {}).uploaded || []).includes(v.id) ? '<span class="cl" title="In the cloud">☁</span>' : ""}</b><span>${esc(v.hook)}</span></div></div>`;
-    }
+    const d = dayDate(i), ts = d.getTime() / 1000, k = dayKey(ts), past = ts + 86400 < now();
+    const items = all.filter((it) => dayKey(it.t) === k);
+    head += `<div class="dh ${k === todayK ? "today" : ""} ${past ? "past" : ""}"><span>${f(d, { weekday: "short" })}</span><b>${d.getDate()}</b><small>${items.length ? `${items.length} post${items.length > 1 ? "s" : ""}` : ""}</small></div>`;
+    const evs = layoutDay(items).map((it) => {
+      const v = it.v, cls = evKind(it), drag = it.kind === "sched" && cls !== "posting";
+      return `<div class="ev ${cls} ${it.n > 1 ? "narrow" : ""}" role="button" tabindex="0" data-open="${esc(v.id)}" ${drag ? `draggable="true" data-drag="${esc(v.id)}"` : ""}
+        style="top:${it.top}px;left:calc(${it.c / it.n * 100}% + 2px);width:calc(${100 / it.n}% - 6px)" title="${esc(hm(it.t) + " · " + v.hook)}">${drag ? `<span class="tick" aria-hidden="true">✓</span>` : ""}<img src="${esc(v.poster)}" alt=""><div><span class="t">${esc(v.hook)}</span><b>${hm(it.t)}${cls === "posted" ? " · posted" : cls === "posting" ? " · posting" : cls === "late" ? " · overdue" : ""}${drag && cloudIds().includes(v.id) ? '<span class="cl" title="Uploaded to the cloud poster">☁</span>' : ""}</b></div></div>`;
+    }).join("");
     const nowLine = k === todayK ? `<div class="now-line" style="top:${(new Date().getHours() * 60 + new Date().getMinutes()) / 60 * HOUR}px"></div>` : "";
-    body += `<div class="daycol ${ts + 86400 < now() ? "past" : ""} ${k === todayK ? "today" : ""}" data-day="${i}">${evs}${nowLine}</div>`;
+    body += `<div class="daycol ${past ? "past" : ""} ${k === todayK ? "today" : ""}" data-day="${i}">${evs}${nowLine}</div>`;
   }
   $("#cal-head").innerHTML = head;
   $("#cal-body").innerHTML = body;
-  renderSel();
   if (!calScrolled && page === "posts") {
-    const first = sch.find((v) => v.scheduled_at >= weekStart.getTime() / 1000);
-    $("#cal-scroll").scrollTop = Math.max(0, (first ? new Date(first.scheduled_at * 1000).getHours() - 1.5 : 8) * HOUR);
+    const first = scheduled().find((v) => v.scheduled_at >= weekStart.getTime() / 1000);
+    $("#cal-scroll").scrollTop = Math.max(0, (first ? new Date(first.scheduled_at * 1000).getHours() - 2 : 8) * HOUR);
     calScrolled = true;
   }
-  renderTray();
 }
+function renderMonth() {
+  $("#cal-range").textContent = monthStart.toLocaleDateString(undefined, { month: "long", year: "numeric" });
+  const start = new Date(monthStart); start.setDate(1 - ((monthStart.getDay() + 6) % 7));
+  const weeks = Math.ceil((((monthStart.getDay() + 6) % 7) + new Date(monthStart.getFullYear(), monthStart.getMonth() + 1, 0).getDate()) / 7);
+  const all = calItems(), todayK = dayKey(now());
+  let html = `<div class="mhead">${Array.from({ length: 7 }, (_, i) => { const d = new Date(start); d.setDate(d.getDate() + i); return `<div>${d.toLocaleDateString(undefined, { weekday: "short" })}</div>`; }).join("")}</div><div class="mgrid" style="grid-template-rows:repeat(${weeks},minmax(118px,1fr))">`;
+  for (let i = 0; i < weeks * 7; i++) {
+    const d = new Date(start); d.setDate(d.getDate() + i);
+    const ts = d.getTime() / 1000, k = dayKey(ts), out = d.getMonth() !== monthStart.getMonth();
+    const items = all.filter((it) => dayKey(it.t) === k), MAX = 3;
+    const chips = items.slice(0, items.length > MAX ? MAX - 1 : MAX).map((it) => {
+      const v = it.v, cls = evKind(it), drag = it.kind === "sched" && cls !== "posting";
+      return `<div class="mev ${cls}" role="button" tabindex="0" data-open="${esc(v.id)}" ${drag ? `draggable="true" data-drag="${esc(v.id)}"` : ""} title="${esc(hm(it.t) + " · " + v.hook)}"><i></i><b>${hm(it.t)}</b><span>${esc(v.hook)}</span></div>`;
+    }).join("");
+    const more = items.length > MAX ? `<button class="more" data-week="${ts}">${items.length - MAX + 1} more</button>` : "";
+    html += `<div class="mcell ${out ? "out" : ""} ${k === todayK ? "today" : ""} ${ts + 86400 < now() ? "past" : ""}" data-date="${ts}"><button class="mnum" data-week="${ts}" aria-label="Open the week of ${esc(dayLabel(ts))}">${d.getDate() === 1 ? d.toLocaleDateString(undefined, { month: "short", day: "numeric" }) : d.getDate()}</button>${chips}${more}</div>`;
+  }
+  $("#cal-month").innerHTML = html + "</div>";
+}
+function weekOf(ts) { const d = new Date(ts * 1000); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return d; }
+function setCalView(v) {
+  calView = v;
+  try { localStorage.setItem("fragle-calview", v); } catch {}
+  if (v === "month") { const m = dayDate(3); monthStart = new Date(m.getFullYear(), m.getMonth(), 1); }
+  else { const n = new Date(); weekStart = monthStart.getMonth() === n.getMonth() && monthStart.getFullYear() === n.getFullYear() ? weekOf(now()) : weekOf(monthStart.getTime() / 1000); calScrolled = false; }
+  renderCalendar();
+}
+$$(".seg [data-view]").forEach((b) => b.addEventListener("click", () => setCalView(b.dataset.view)));
+$("#cal-month").addEventListener("click", (e) => {
+  const w = e.target.closest("[data-week]");
+  if (!w) return;
+  e.stopPropagation();
+  weekStart = weekOf(+w.dataset.week); calScrolled = false; calView = "week";
+  try { localStorage.setItem("fragle-calview", "week"); } catch {}
+  renderCalendar();
+});
 
 function ago(ts) {
   if (!ts) return "not yet";
@@ -419,10 +486,15 @@ function renderTray() {
     </div>`).join("") : `<p class="empty-s">${q ? "No match." : "Everything is on the calendar. Make more on the Create page."}</p>`;
 }
 $("#tray-q").addEventListener("input", renderTray);
-$("#cal-prev").addEventListener("click", () => { weekStart.setDate(weekStart.getDate() - 7); renderCalendar(); });
-$("#cal-next").addEventListener("click", () => { weekStart.setDate(weekStart.getDate() + 7); renderCalendar(); });
+function calStep(n) {
+  if (calView === "month") monthStart = new Date(monthStart.getFullYear(), monthStart.getMonth() + n, 1);
+  else weekStart.setDate(weekStart.getDate() + 7 * n);
+  renderCalendar();
+}
+$("#cal-prev").addEventListener("click", () => calStep(-1));
+$("#cal-next").addEventListener("click", () => calStep(1));
 $("#cal-today").addEventListener("click", () => {
-  const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); weekStart = d; calScrolled = false; renderCalendar();
+  weekStart = weekOf(now()); const d = new Date(); monthStart = new Date(d.getFullYear(), d.getMonth(), 1); calScrolled = false; renderCalendar();
 });
 
 // drag & drop
@@ -449,7 +521,7 @@ document.addEventListener("dragstart", (e) => {
 function endDrag() {
   dragging = false; dragId = null;
   ghost.remove();
-  $$(".dragging,.daycol.over,.unsched.over").forEach((x) => x.classList.remove("dragging", "over"));
+  $$(".dragging,.daycol.over,.mcell.over,.unsched.over").forEach((x) => x.classList.remove("dragging", "over"));
 }
 // the dragged card is often redrawn after a drop, so its dragend never arrives: end the drag on drop and on the next mouse move too
 document.addEventListener("dragend", endDrag);
@@ -477,6 +549,34 @@ $("#cal-body").addEventListener("drop", async (e) => {
   if (ts < now() + 60) return toast("That time has already passed. Pick a later one.");
   const v = state.videos.find((x) => x.id === id);
   if (v) v.scheduled_at = ts; // show it right away
+  renderCalendar();
+  await schedule(id, localInput(ts));
+  toast(`#${id.split("-")[0]} goes out ${dayLabel(ts)} at ${hm(ts)}`);
+});
+$("#cal-month").addEventListener("dragover", (e) => {
+  const cell = e.target.closest(".mcell");
+  if (!cell || !dragId) return;
+  e.preventDefault();
+  $$(".mcell.over").forEach((x) => x !== cell && x.classList.remove("over"));
+  cell.classList.add("over");
+});
+$("#cal-month").addEventListener("dragleave", (e) => { if (!e.relatedTarget || !$("#cal-month").contains(e.relatedTarget)) $$(".mcell.over").forEach((x) => x.classList.remove("over")); });
+$("#cal-month").addEventListener("drop", async (e) => {
+  const cell = e.target.closest(".mcell");
+  const id = e.dataTransfer.getData("text/plain") || dragId;
+  if (!cell || !id) return;
+  e.preventDefault();
+  endDrag(); $$(".mcell.over").forEach((x) => x.classList.remove("over"));
+  const v = state.videos.find((x) => x.id === id);
+  const old = v && v.scheduled_at ? new Date(v.scheduled_at * 1000) : null;
+  const d = new Date(+cell.dataset.date * 1000);
+  let ts = new Date(d.getFullYear(), d.getMonth(), d.getDate(), old ? old.getHours() : 18, old ? old.getMinutes() : 0).getTime() / 1000;
+  if (ts < now() + 60) {
+    if (dayKey(ts) !== dayKey(now())) return toast("That day has already passed. Pick a later one.");
+    ts = Math.ceil((now() + 15 * 60) / 900) * 900; // later today, next quarter hour
+    if (dayKey(ts) !== dayKey(now())) return toast("Today is almost over. Pick a later day.");
+  }
+  if (v) v.scheduled_at = ts;
   renderCalendar();
   await schedule(id, localInput(ts));
   toast(`#${id.split("-")[0]} goes out ${dayLabel(ts)} at ${hm(ts)}`);
@@ -617,6 +717,8 @@ function setPage(p) {
   $$(".page").forEach((s) => { s.hidden = s.id !== "page-" + p; });
   $("#crumb").textContent = { overview: "Overview", posts: "Calendar", create: "Recently made", library: "Library" }[p] || "";
   try { localStorage.setItem("fragle-page", p); } catch {}
+  $("#app").classList.toggle("page-posts", p === "posts");
+  if (agentReady) syncAgent();
   if (p === "posts") calScrolled = false;
   if (loaded) renderPage();
   scrollTo(0, 0);
@@ -627,7 +729,7 @@ $(".nav").addEventListener("click", (e) => {
   else if (b && b.hasAttribute("data-agent")) setAgent(true, true);
 });
 document.addEventListener("click", (e) => {
-  const evEl = e.target.closest(".ev[data-drag]");
+  const evEl = e.target.closest(".ev[data-drag], .mev[data-drag]");
   if (evEl && (selecting || e.ctrlKey || e.shiftKey || e.metaKey)) {
     if (!selecting) setSelecting(true);
     const id = evEl.dataset.open;
@@ -642,7 +744,7 @@ document.addEventListener("click", (e) => {
   if (o && o.dataset.link) window.open(o.dataset.link, "_blank", "noopener");
 });
 document.addEventListener("keydown", (e) => {
-  if ((e.key === "Enter" || e.key === " ") && e.target.matches(".ev[data-open], .drag[data-open]")) { e.preventDefault(); openDetail(e.target.dataset.open); }
+  if ((e.key === "Enter" || e.key === " ") && e.target.matches(".ev[data-open], .mev[data-open], .drag[data-open]")) { e.preventDefault(); openDetail(e.target.dataset.open); }
 });
 
 function renderPage() {
@@ -932,7 +1034,7 @@ $("#pc-reset").addEventListener("click", () => { if (confirm("Log out every phon
 $("#phone-on").addEventListener("click", () => phoneDo("/api/phone/on"));
 $("#phone-offbtn").addEventListener("click", () => phoneDo("/api/phone/off"));
 $("#phone-reset").addEventListener("click", () => { if (confirm("Log out every phone? You'll need to scan the new QR code again.")) phoneDo("/api/phone/reset"); });
-if (REMOTE) $("#po-sub").textContent = "Tap a video to set its time, or use Auto-fill.";
+// (the phone version of the calendar is tap-to-open: the detail sheet sets the time)
 
 // ---------- shell: assistant panel, search, account ----------
 function renderShell() {
@@ -951,16 +1053,19 @@ function renderShell() {
 const WIDE = () => matchMedia("(min-width: 1280px)").matches;
 let agentPref = null;
 try { agentPref = localStorage.getItem("fragle-agent"); } catch {}
-function setAgent(open, focus) {
+function setAgent(open, focus, save = true) {
   const app = $("#app");
   app.classList.toggle("agent-open", open);
   app.classList.toggle("agent-closed", !open);
   $("#scrim").hidden = !(open && !WIDE());
-  if (WIDE()) { try { localStorage.setItem("fragle-agent", open ? "1" : "0"); } catch {} }
+  if (WIDE() && save) { agentPref = open ? "1" : "0"; try { localStorage.setItem("fragle-agent", agentPref); } catch {} }
   if (open && focus) setTimeout(() => $("#idea").focus(), 50);
 }
-setAgent(WIDE() ? agentPref !== "0" : false);
-matchMedia("(min-width: 1280px)").addEventListener("change", () => setAgent(WIDE() ? agentPref !== "0" : false));
+// the calendar fills the whole page, so the assistant folds away there until it is asked for
+function syncAgent() { setAgent(WIDE() && page !== "posts" ? agentPref !== "0" : false, false, false); }
+agentReady = true;
+syncAgent();
+matchMedia("(min-width: 1280px)").addEventListener("change", syncAgent);
 $("#agent-toggle").addEventListener("click", () => setAgent(!$("#app").classList.contains("agent-open"), true));
 $("#agent-close").addEventListener("click", () => setAgent(false));
 $("#scrim").addEventListener("click", () => setAgent(false));
