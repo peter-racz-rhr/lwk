@@ -27,6 +27,10 @@ Filter by **All / Men / Women / Unisex**. Each mode and filter has its own **Dai
 
 The hidden bottle is drawn on a canvas from a copy shrunk to a few pixels wide, and the sharp photo is only added to the page when the round ends, so it can't be dragged out or saved early. Blurred notes use stand-in text, so the real names aren't in the page source either.
 
+## Deploy
+
+The game is a static-assets Worker named `play` at https://play.fragle.workers.dev/. Cloudflare Workers Builds deploys it on every push to `claude/fragrance-guessing-game-eysh3y` (root directory `fragrance-game`, deploy command `npx wrangler deploy`). To deploy by hand, run `npx wrangler deploy` in this folder.
+
 ## Run it
 
 Static site, no build step. Open `index.html` or serve the folder (`npx serve .`).
