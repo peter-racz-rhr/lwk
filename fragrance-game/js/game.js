@@ -6,6 +6,15 @@
   ALL.forEach((f, i) => { f.rank = i + 1; });
   const $ = (sel, root = document) => root.querySelector(sel);
   const IMG_BASE = "https://fimgs.net/mdimg/perfume/375x500.";
+  // Where the visitor came from (play.fragle.workers.dev/ig adds ?src=ig). Only daily totals are counted, see privacy.html.
+  const SRC = (() => {
+    try {
+      const q = new URLSearchParams(location.search).get("src");
+      if (q) history.replaceState(null, "", location.pathname + location.hash);  // nothing is stored, only kept while the page is open
+      return ["ig", "tt", "yt"].includes(q) ? q : "other";
+    } catch (e) { return "other"; }
+  })();
+  const hit = (ev) => { try { if (location.protocol === "https:") navigator.sendBeacon("/hit", JSON.stringify({ src: SRC, ev })); } catch (e) {} };
   const imgSrc = (f) => (window.BLIND_SPRITZ_IMAGES && window.BLIND_SPRITZ_IMAGES[f.id]) || IMG_BASE + f.id + ".jpg";
 
   // ---------- modes ----------
@@ -229,6 +238,7 @@
     const h = HINTS.find((x) => x.id === id);
     if (game.over || !h || game.hints.length >= m.hints || (!h.repeat && game.hints.includes(id))) return;
     if (id === "note" && visibleNotes().size >= noteSet(game.target).size) return;
+    if (!game.guesses.length && !game.hints.length) hit("play");
     game.hints.push(id); save(); render();
     if (phone()) openSheet(null);
   }
@@ -237,6 +247,7 @@
   function submitGuess(id) {
     if (game.over || game.guesses.includes(id) || !byId(id)) return;
     game.guesses.push(id);
+    if (game.guesses.length === 1 && !game.hints.length) hit("play");
     if (id === game.target.id) { game.over = true; game.won = true; }
     else if (game.guesses.length >= MODES[game.mode].guesses) game.over = true;
     if (game.over) recordResult();
@@ -247,6 +258,7 @@
     const k = "stats:" + game.mode;
     const s = store.get(k, { played: 0, won: 0, streak: 0, best: 0 });
     s.played++;
+    hit("finish");
     if (game.won) { s.won++; s.streak++; s.best = Math.max(s.best, s.streak); } else s.streak = 0;
     store.set(k, s);
   }
