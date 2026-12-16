@@ -202,7 +202,11 @@ input:hover, select:hover { border-color: var(--line-strong); }
 .span3 { grid-column: span 3; }
 .chart { position: relative; }
 .chart svg { display: block; width: 100%; height: auto; overflow: visible; }
-.chart .grid-l { stroke: var(--line); stroke-width: 1; }
+.chart .grid-l { stroke: var(--line); stroke-width: 1; stroke-dasharray: 2 4; }
+.chart .base-l { stroke: var(--line-strong); stroke-width: 1; }
+.chart .today-l { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 3; }
+.chart .axis-t.now { fill: var(--text); font-weight: 500; }
+.chart svg path { pointer-events: none; }
 .chart .axis-t { fill: var(--faint); font-size: 10.5px; font-variant-numeric: tabular-nums; }
 .chart .hit { fill: transparent; cursor: pointer; }
 .chart .hit:hover { fill: #ffffff07; }
