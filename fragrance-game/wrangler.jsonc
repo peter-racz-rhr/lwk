@@ -1,0 +1,13 @@
+// Cloudflare deploy config for the game: a static-assets Worker served at https://play.fragle.workers.dev/
+// Deploy by hand with `npx wrangler deploy` from this folder; Cloudflare Workers Builds runs the same on every push.
+{
+  "name": "play",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "assets": {
+    "directory": ".",
+    "not_found_handling": "404-page",
+    "html_handling": "auto-trailing-slash"
+  }
+}
