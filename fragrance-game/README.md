@@ -29,7 +29,7 @@ The hidden bottle is drawn on a canvas from a copy shrunk to a few pixels wide, 
 
 ## Deploy
 
-The game is a static-assets Worker named `play` at https://play.fragle.workers.dev/. Cloudflare Workers Builds deploys it on every push to `claude/fragrance-guessing-game-eysh3y` (root directory `fragrance-game`, deploy command `npx wrangler deploy`). To deploy by hand, run `npx wrangler deploy` in this folder.
+The game is a static-assets Worker named `play` at https://play.fragle.workers.dev/. Cloudflare Workers Builds deploys it on every push to `claude/fragrance-guessing-game-eysh3y` (root directory `/`, deploy command `npx wrangler deploy`), using `wrangler.jsonc` at the repo root. `worker.js` adds the bio-link counter (`/ig`, `/hit`, `/api/counts`) on a D1 database. To deploy by hand, run `npx wrangler deploy` from the repo root.
 
 ## Run it
 
