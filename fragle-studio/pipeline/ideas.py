@@ -28,23 +28,24 @@ def load_perfumes():
 
 
 STYLE = """You write hooks for Fragle, an Instagram account for a daily perfume guessing game.
-Every Reel: a hook line on a black screen, then a blurred bottle and three of its notes, then
-"Can you guess it?". The answer is NEVER revealed, not in the hook, not in the caption.
+Every Reel (about 10 seconds): a hook line, then three of the perfume's notes read out fast while a
+blurred bottle sharpens, then the answer is revealed out loud ("Sauvage, by Dior!"). Viewers try to
+guess before the reveal. Some Reels also show A-D options or a fake-out ("Obviously it's X... Wrong!").
 
 Hooks that worked (study the voice):
-- Your ex left you because of this.
-- Your dad wore this the year he left for milk.
-- This perfume has ended more marriages than lawyers.
-- 9 out of 10 people get this wrong. / The 10th one is lying.
-- The whole 2007 middle school hallway smelled like this.
-- This smells like a rich divorce.
-- It smells like someone who never texts back.
-- Your aunt's hug at every wedding. / Name it.
+- This smells like your ex's new boyfriend.
+- Girls have left weddings for this smell.
+- Every guy at the gym wears this.
+- Rich girls smell like this.
+- Every club in 2016 smelled like this.
+- This smells like a rich grandpa's library.
+- Finance bros swear by this.
+- 2005 smelled like this.
 
 Rules:
 - Crazy, funny, edgy, a little unhinged. People in the viewer's life, nostalgia, ego bait, absurd lines.
 - Never "I", "me", "my", "we". Talk to the viewer ("your ...") or about people.
-- Line 1 at most 55 characters. Optional short line 2 (a punchline) at most 30 characters.
+- Hook at most 45 characters, one line. Short hooks keep people watching.
 - Must fit the perfume (who wears it, era, vibe) without naming it, its brand or its bottle.
 - No false facts (no invented sales numbers or vote counts).
 - Nothing hateful or sexual.
@@ -53,17 +54,27 @@ Rules:
 FORMAT = """Return ONLY a JSON array (no prose, no code fence), one object per Reel:
 {
  "slug": "short-lowercase-id",
- "hook": "Line 1 as shown on screen.",
- "hook2": "Optional line 2 or empty string",
- "say": ["Line 1 as spoken.", "Line 2 as spoken, if any"],
+ "hook": "The hook as shown on screen.",
+ "say_hook": "The hook as spoken.",
  "fid": 1234,
  "notes": ["note", "note", "note"],
  "colors": ["#rrggbb", "#rrggbb", "#rrggbb"],
- "caption": "One short caption line ending with ⬇️ that invites a guess. No answer.",
+ "name": "Short perfume name as people say it (Sauvage, Bleu de Chanel, Baccarat Rouge 540)",
+ "reveal": "Spoken answer with language marks, e.g. {fr:Sauvage}, by {fr:Dior}!",
+ "choices": ["Wrong perfume", "Wrong perfume", "Wrong perfume"],
+ "fake": "A wrong perfume people often confuse it with",
+ "fake_say": "That wrong perfume as spoken, with language marks",
+ "caption": "One short caption line ending with an emoji and 👇 that invites a guess. Never the answer.",
  "tags": ["#twohashtags", "#fitting"]
 }
-"say" is what the narrator reads: spell numbers and years as words ("two thousand seven"),
+"say_hook" is what the narrator reads: spell numbers and years as words ("twenty sixteen"),
 write "P.O.V." instead of "POV", and avoid commas that break the flow.
+"reveal" is "<name>, by <brand>!" (or just "<name>!" when the brand is in the name, like Bleu de Chanel).
+Wrap French words in {fr:...}, Italian in {it:...}, Spanish in {es:...} so they are pronounced natively
+("{fr:Le Mâle}, by {fr:Jean Paul Gaultier}!", "Black Opium, by {fr:Yves Saint Laurent}!",
+"{it:Eros}, by {it:Versace}!", "{fr:Baccarat Rouge}, five forty!"). Leave English words, numbers and
+English brand names (Tom Ford, Creed, Le Labo) unmarked. Never mark a number.
+"choices" and "fake" are real, well-known perfumes that are NOT the answer, similar in style, short names.
 "fid" must be one id from the perfume list. "notes" must be exactly three notes copied
 character for character from that perfume's notes: pick recognisable ones that give a fair clue
 (not three near-identical ones). "colors" are Fragrantica-style colours for those notes.
@@ -125,11 +136,19 @@ def validate(ideas, used):
             hook = it["hook"].strip()
             if fid in seen or len(notes) != 3 or len(set(notes)) != 3 or not hook:
                 continue
-            low = hook.lower() + " " + it.get("hook2", "").lower() + " " + it.get("caption", "").lower()
+            low = hook.lower() + " " + it.get("caption", "").lower()
             if p["name"].lower() in low or p["brand"].lower() in low:
                 continue  # would give the answer away
+            name = (it.get("name") or p["name"]).strip()
+            reveal = (it.get("reveal") or "").strip()
+            if not reveal or not re.fullmatch(r"[^{}]*(\{[a-z]{2}:[^{}]+\}[^{}]*)*", reveal):
+                reveal = f"{name}, by {p['brand']}!"  # no or broken language marks: say it plainly
+            wrong = lambda x: isinstance(x, str) and x.strip() and x.strip().lower() not in (name.lower(), p["name"].lower())
+            choices = [c.strip() for c in it.get("choices") or [] if wrong(c)][:3]
+            fake = (it.get("fake") or "").strip() if wrong(it.get("fake")) else ""
             seen.add(fid)
-            ok.append({**it, "fid": fid, "notes": notes, "perfume": p})
+            ok.append({**it, "fid": fid, "notes": notes, "perfume": p, "name": name, "reveal": reveal, "choices": choices, "fake": fake,
+                       "fake_say": (it.get("fake_say") or fake).strip() if fake else ""})
         except (KeyError, ValueError, TypeError, AttributeError):
             continue
     return ok

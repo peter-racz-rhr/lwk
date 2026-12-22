@@ -9,7 +9,7 @@ from urllib.parse import unquote, urlparse
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, ROOT)
-from pipeline import cloud, ideas, installer, instagram, updater, video  # noqa: E402
+from pipeline import cloud, ideas, installer, instagram, reveal, updater, video  # noqa: E402
 
 if sys.platform.startswith("win"):
     # No black console windows popping up for ffmpeg/node while the app works.
@@ -143,6 +143,18 @@ def new_job(idea, count):
     return job
 
 
+def next_tactic():
+    """Cycles through the retention tactics, carrying on from the last reveal video in the library."""
+    n = 0
+    for name in os.listdir(LIB) if os.path.isdir(LIB) else []:
+        try:
+            with open(os.path.join(LIB, name, "reel.json"), encoding="utf-8") as f:
+                n += 1 if json.load(f).get("tactic") else 0
+        except (OSError, ValueError):
+            pass
+    return reveal.TACTICS[n % len(reveal.TACTICS)]
+
+
 def run_job(job):
     try:
         job["status"], job["message"] = "writing", "Claude is writing hooks"
@@ -156,8 +168,6 @@ def run_job(job):
         for item, p in zip(job["items"], picked):
             item["status"] = "working"
             try:
-                hook2 = (p.get("hook2") or "").strip()
-                say = [s for s in p.get("say") or [p["hook"]] if s.strip()][:2]
                 cols = p.get("colors") or [None] * 3
                 notes = []
                 for k, n in enumerate(p["notes"]):
@@ -166,14 +176,15 @@ def run_job(job):
                 perfume = p["perfume"]
                 vid = next_id(p.get("slug", "reel"))
                 item["id"] = vid
-                reel = {"id": vid, "hook": video.hook_html(p["hook"], hook2 or None), "hfs": video.hook_size(p["hook"], hook2 or None),
-                        "fid": p["fid"], "notes": notes, "say": {"hook": say, "notes": p["notes"]},
-                        "caption": full_caption(p.get("caption", "Can you guess it? ⬇️"), p.get("tags", [])),
+                reel = {"id": vid, "hook": p["hook"].strip(), "say_hook": (p.get("say_hook") or p["hook"]).strip(),
+                        "fid": p["fid"], "notes": notes, "name": p["name"], "brand": perfume["brand"], "reveal": p["reveal"],
+                        "choices": p["choices"], "fake": p["fake"], "fake_say": p["fake_say"], "tactic": next_tactic(),
+                        "caption": full_caption(p.get("caption", "Did you get it before the reveal? 👇"), p.get("tags", [])),
                         "answer": f'{perfume["name"]} ({perfume["brand"]})', "posted": False, "created": time.time(), "idea": job["idea"]}
 
                 def progress(step, pct=None, item=item):
                     item["step"], item["pct"] = step, pct
-                video.build(reel, PORT, progress)
+                reveal.build(reel, PORT, progress)
                 item["status"], item["step"], item["pct"] = "done", "Done", 100
             except Exception as e:  # one failed video shouldn't stop the rest
                 traceback.print_exc()

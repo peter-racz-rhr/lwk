@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<style>
+@font-face{font-family:"Geist";src:url("/pipeline/fonts/geist-latin-500-normal.woff2") format("woff2");font-weight:500}
+@font-face{font-family:"Geist";src:url("/pipeline/fonts/geist-latin-600-normal.woff2") format("woff2");font-weight:600}
+@font-face{font-family:"Instrument Serif";src:url("/pipeline/fonts/instrument-serif-latin-400-normal.woff2") format("woff2")}
+*{box-sizing:border-box;animation:none!important;transition:none!important}
+html,body{margin:0;background:#000;overflow:hidden}
+#st{position:relative;width:1080px;height:1920px;overflow:hidden;background:#000;color:#f1f0ec;font-family:Geist,sans-serif}
+.glow{position:absolute;inset:0;background:radial-gradient(55% 30% at 50% 40%,rgba(44,74,138,.45),transparent 72%)}
+#hook{position:absolute;left:80px;right:80px;top:200px;text-align:center;font:400 92px/1.04 "Instrument Serif",serif;text-wrap:balance}
+#tbar{position:absolute;left:180px;right:180px;top:500px;height:16px;border-radius:9px;background:rgba(255,255,255,.14);overflow:hidden;opacity:0}
+#tbar i{position:absolute;inset:0;background:#f2a65a;transform-origin:left;border-radius:9px}
+#tnum{position:absolute;left:0;right:0;top:420px;text-align:center;font:600 56px/1 Geist,sans-serif;color:#f2a65a;opacity:0}
+.round{position:absolute;inset:0}
+.lab{position:absolute;left:0;right:0;top:552px;text-align:center}
+.lab span{display:inline-block;font:600 34px/1 Geist,sans-serif;letter-spacing:.14em;padding:16px 28px;border-radius:999px;background:#f1f0ec;color:#111}
+.card{position:absolute;left:50%;top:630px;width:390px;height:520px;margin-left:-195px;border-radius:64px;overflow:hidden;background:#f3f3f1;box-shadow:0 70px 160px -40px rgba(0,0,0,.95)}
+.card img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.card b{position:absolute;inset:0;display:grid;place-items:center;font:400 230px/1 "Instrument Serif",serif;color:rgba(21,21,21,.3)}
+.cnt{position:absolute;inset:0;display:grid;place-items:center;font:400 300px/1 "Instrument Serif",serif;color:#fff;text-shadow:0 10px 60px rgba(0,0,0,.6);opacity:0}
+.notes{position:absolute;left:210px;right:210px;top:1200px;display:grid;gap:16px}
+.notes i{display:block;font:600 46px/1 Geist,sans-serif;font-style:normal;padding:22px 32px;border-radius:0 24px 24px 0;white-space:nowrap}
+.name{position:absolute;left:60px;right:60px;top:1210px;text-align:center;opacity:0}
+.name .n{font:400 96px/1 "Instrument Serif",serif}.name .b{margin-top:16px;font:500 42px/1 Geist,sans-serif;color:#bdbdb6}
+.opts{position:absolute;left:110px;right:110px;top:1200px;display:grid;grid-template-columns:1fr 1fr;gap:22px}
+.opts div{background:#1b1b1d;border:3px solid #333;border-radius:28px;padding:26px 24px;font:600 38px/1.15 Geist,sans-serif;display:flex;gap:18px;align-items:center;opacity:0}
+.opts em{font-style:normal;flex:none;width:58px;height:58px;border-radius:50%;display:grid;place-items:center;background:#f1f0ec;color:#111}
+#endq{position:absolute;left:60px;right:60px;top:1530px;text-align:center;font:600 50px/1.2 Geist,sans-serif;opacity:0}
+#cta{position:absolute;left:0;right:0;top:1560px;display:flex;justify-content:center;opacity:0}
+#cta span{background:#f1f0ec;color:#111;border-radius:999px;padding:24px 40px;font:600 40px/1 Geist,sans-serif}
+#badge{position:absolute;left:0;right:0;top:96px;display:flex;justify-content:center;opacity:0}
+#badge span{font:600 48px/1 Geist,sans-serif;padding:22px 40px;border-radius:999px;background:#f2a65a;color:#141414;letter-spacing:.01em}
+#badge.danger span{background:#e5484d;color:#fff;letter-spacing:.12em}
+#fake{position:absolute;left:60px;right:60px;top:1230px;text-align:center;opacity:0}
+#fake .n{font:400 96px/1 "Instrument Serif",serif;display:inline-block;position:relative}
+#fake .n::after{content:"";position:absolute;left:-14px;right:-14px;top:52%;height:9px;background:#e5484d;border-radius:5px;transform-origin:left;transform:scaleX(var(--s,0))}
+#wrong{position:absolute;left:0;right:0;top:860px;display:flex;justify-content:center;opacity:0;z-index:5}
+#wrong span{font:700 150px/1 Geist,sans-serif;color:#e5484d;border:12px solid #e5484d;border-radius:30px;padding:16px 40px;transform:rotate(-8deg);background:rgba(0,0,0,.55);letter-spacing:.04em}
+#flash{position:absolute;inset:0;background:#e5484d;opacity:0;pointer-events:none}
+</style></head><body>
+<div id="st"><div class="glow" id="glow"></div><div id="rounds"></div>
+<div id="hook"></div><div id="tnum"></div><div id="tbar"><i id="tfill"></i></div>
+<div id="fake"><span class="n"></span></div><div id="wrong"><span>WRONG</span></div><div id="flash"></div><div id="badge"><span></span></div><div id="endq"></div><div id="cta"><span>Play Fragle every day · link in bio ↓</span></div></div>
+<script>
+const C=__CFG__,T=__T__;
+const $=(s)=>document.getElementById(s),cl=(x,a=0,b=1)=>Math.min(b,Math.max(a,x)),pr=(t,a,b)=>cl((t-a)/(b-a)),ease=(p)=>1-Math.pow(1-p,3),lerp=(a,b,p)=>a+(b-a)*p;
+const K=(k)=>k==null?null:(typeof k==='number'?k:T[k]);
+$('hook').textContent=C.hook;if(C.badge){$('badge').querySelector('span').textContent=C.badge.text;if(C.badge.danger)$('badge').classList.add('danger');}if(C.fake)$('fake').querySelector('.n').textContent=C.fake.name;$('endq').textContent=C.endq||'';
+const R=C.rounds.map((r,i)=>{const d=document.createElement('div');d.className='round';
+ d.innerHTML=(r.label?`<div class="lab"><span>${r.label}</span></div>`:'')+`<div class="card"><img src="${r.img}"><b>?</b><div class="cnt"></div></div>`+
+ `<div class="notes">${r.notes.map(([n,c,tc],k)=>`<i style="background:${c};color:${tc};width:${[100,84,68][k]}%">${n}</i>`).join('')}</div>`+
+ `<div class="name"><div class="n">${r.name||''}</div><div class="b">${r.brand||''}</div></div>`+
+ (C.opts&&i===0?`<div class="opts">${C.opts.list.map((o,k)=>`<div><em>${'ABCD'[k]}</em><span>${o}</span></div>`).join('')}</div>`:'');
+ $('rounds').appendChild(d);return d;});
+function renderAt(t){
+ const LP=C.loop?ease(pr(t,K(C.loop),K(C.loop)+.45)):0;
+ const h=$('hook'),hp=ease(pr(t,0,.3));h.style.opacity=.55+.45*hp;h.style.transform=`scale(${lerp(1.08,1,hp)})`;
+ if(C.hookOut){h.style.opacity*=1;}if(C.hookOut){h.style.opacity*=1-pr(t,K(C.hookOut)-.2,K(C.hookOut));}
+ C.rounds.forEach((r,i)=>{const d=R[i],st=i?K(r.start):-1,nx=i<C.rounds.length-1?K(C.rounds[i+1].start):1e9;
+  const inn=i?ease(pr(t,st-.05,st+.3)):1,out=ease(pr(t,nx-.3,nx+.05));d.style.display=(t>=st-.05&&t<nx+.05)?'block':'none';
+  d.style.transform=`translateX(${(1-inn)*1080-out*1080}px)`;
+  const rev=K(r.rev),ns=r.keys.map(K),card=d.querySelector('.card'),img=card.querySelector('img'),q=card.querySelector('b');
+  let bl=C.unblur?(t<ns[0]?34:t<ns[1]?26:t<ns[2]?19:13):30;const rv=rev!=null?ease(pr(t,rev-.05,rev+.35)):0;bl=bl*(1-rv);if(LP){bl=lerp(bl,34,LP);}
+  img.style.filter=`blur(${bl}px) saturate(${1.25-.25*rv})`;const kb=C.motion?1+.06*Math.sin(t*1.3):1;img.style.transform=`scale(${(1.3-.3*rv*(1-LP))*kb})`;q.style.opacity=1-rv*(1-LP);
+  let pre=rev==null||t<rev,mv=C.motion&&pre?1:0;
+  let punch=0;if(C.pop)ns.forEach((at)=>{punch+=.06*Math.sin(Math.PI*pr(t,at-.02,at+.22));});
+  let shake=0;if(C.fake&&t>=K(C.fake.wrong)&&t<K(C.fake.wrong)+.4){shake=Math.sin(t*90)*18*(1-pr(t,K(C.fake.wrong),K(C.fake.wrong)+.4));}
+  card.style.transform=`translateX(${shake+(mv?Math.sin(t*5.5)*6:0)}px) rotate(${mv?Math.sin(t*3.1)*2.2:0}deg) scale(${1+.03*pr(t,st,rev||nx)+ .08*Math.sin(Math.PI*pr(t,rev||1e9,(rev||1e9)+.4))+punch+(mv?.035*Math.sin(t*2.2):0)})`;
+  const nn=d.querySelectorAll('.notes i');ns.forEach((at,k)=>{if(C.pop){const p=pr(t,at-.03,at+.2),o=p<=0?0:p<.6?lerp(.4,1.12,p/.6):lerp(1.12,1,(p-.6)/.4);nn[k].style.clipPath='none';nn[k].style.opacity=p>0?1:0;nn[k].style.transform=`scale(${o})`;nn[k].style.transformOrigin='left center';}else{const p=ease(pr(t,at-.05,at+.35));nn[k].style.clipPath=`inset(0 ${(1-p)*100}% 0 0)`;}});
+  const hideN=Math.max(rv,C.opts&&i===0?ease(pr(t,K(C.opts.at)-.1,K(C.opts.at)+.2)):0);d.querySelector('.notes').style.opacity=(1-hideN)*(C.fake&&t>=K(C.fake.at)-.1?1-ease(pr(t,K(C.fake.at)-.1,K(C.fake.at)+.15)):1);
+  const nm=d.querySelector('.name');const np=ease(pr(t,rev+.1,rev+.45));nm.style.opacity=(rev!=null&&!C.opts?np:0)*(1-LP);nm.style.transform=`translateY(${(1-np)*30}px)`;
+  if(C.opts&&i===0){d.querySelectorAll('.opts div').forEach((o,k)=>{const p=ease(pr(t,K(C.opts.at)+k*.12,K(C.opts.at)+k*.12+.3));o.style.opacity=p;o.style.transform=`translateY(${(1-p)*30}px)`;
+    if(rev!=null&&t>=rev){const ok=k===C.opts.correct;o.style.background=ok?'#1f8a4c':'#1b1b1d';o.style.borderColor=ok?'#3fd07f':'#333';o.style.opacity=ok?1:.35;o.style.transform=ok?`scale(${1+.06*Math.sin(Math.PI*pr(t,rev,rev+.35))})`:'none';}});}
+  const cn=card.querySelector('.cnt');if(C.count&&i===0){const a=K(C.count);const s=t-a;if(s>=0&&t<rev){const k=Math.floor(s/((rev-a)/3));cn.textContent=3-k;cn.style.opacity=1;cn.style.transform=`scale(${lerp(1.4,1,ease(cl((s%((rev-a)/3))/.25)))})`;}else cn.style.opacity=0;}
+ });
+ if(C.timer){const a=K(C.timer.from),b=K(C.timer.to),p=pr(t,a,b),on=t>=a-.2&&t<b+.4;$('tbar').style.opacity=on?1:0;$('tnum').style.opacity=on?1:0;
+  $('tfill').style.transform=`scaleX(${1-p})`;$('tfill').style.background=p>.7?'#e5484d':'#f2a65a';$('tnum').style.color=p>.7?'#e5484d':'#f2a65a';$('tnum').textContent=t<b?Math.ceil(C.timer.secs*(1-p)):'0';}
+ if(C.endq){const p=ease(pr(t,K(C.endqAt)||0,(K(C.endqAt)||0)+.35));$('endq').style.opacity=p;$('endq').style.transform=`translateY(${(1-p)*24}px)`;}
+ if(C.cta){const p=ease(pr(t,K(C.cta),K(C.cta)+.35));$('cta').style.opacity=p*(1-LP);}
+ if(C.badge){const a=K(C.badge.from)||0,b=C.badge.to!=null?K(C.badge.to):1e9;const p=t<a?0:t<b?1:1-pr(t,b,b+.25);$('badge').style.opacity=Math.max(p,LP);$('badge').style.transform=`scale(${1+.05*Math.sin(t*6)})`;}
+ if(C.fake){const a=K(C.fake.at),w=K(C.fake.wrong),rv=K(C.fake.rev),f=$('fake');const p=ease(pr(t,a,a+.3));f.style.opacity=t<rv?p:1-pr(t,rv-.1,rv+.1);
+  f.querySelector('.n').style.setProperty('--s',ease(pr(t,w,w+.2)));
+  const wp=pr(t,w,w+.15),wo=t>=w&&t<rv?1:0;$('wrong').style.opacity=wo;$('wrong').querySelector('span').style.transform=`rotate(-8deg) scale(${lerp(1.8,1,ease(wp))})`;
+  $('flash').style.opacity=.35*(1-pr(t,w,w+.3))*(t>=w?1:0);}
+}
+window.renderAt=renderAt;renderAt(0);
+</script></body></html>
