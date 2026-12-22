@@ -92,10 +92,101 @@ def next_id(slug):
     return f"{(max(nums) + 1 if nums else 1):02d}-{slug}"
 
 
+# ---------- undo ----------
+# Changes made from the dashboard are recorded so they can be taken back. Changes within a few seconds
+# of each other with the same label count as one step (a bulk change undoes in one go).
+UNDO = os.path.join(ROOT, "work", "undo.json")
+_rec = threading.local()
+_undo_lock = threading.Lock()
+_GONE = "__missing__"
+
+
+def _load_undo():
+    try:
+        with open(UNDO, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return []
+
+
+def _save_undo(stack):
+    os.makedirs(os.path.dirname(UNDO), exist_ok=True)
+    with open(UNDO + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(stack[-30:], f, ensure_ascii=False)
+    os.replace(UNDO + ".tmp", UNDO)
+
+
+class undoable:
+    """with undoable("Caption changed"): ... records the old values of every update_reel inside the block."""
+    def __init__(self, label):
+        self.label = label
+
+    def __enter__(self):
+        _rec.batch = {"label": self.label, "at": time.time(), "changes": [], "trash": []}
+        return self
+
+    def __exit__(self, *exc):
+        b, _rec.batch = _rec.batch, None
+        if exc[0] or not (b["changes"] or b["trash"]):
+            return False
+        with _undo_lock:
+            stack = _load_undo()
+            last = stack[-1] if stack else None
+            if last and last["label"] == b["label"] and b["at"] - last.get("last", last["at"]) < 5:
+                seen = {(c["vid"], k) for c in last["changes"] for k in c["old"]}
+                for c in b["changes"]:
+                    c["old"] = {k: v for k, v in c["old"].items() if (c["vid"], k) not in seen}
+                last["changes"] += [c for c in b["changes"] if c["old"]]
+                last["trash"] += b["trash"]
+                last["last"] = b["at"]
+            else:
+                stack.append(b)
+            _save_undo(stack)
+        return False
+
+
+def undo_last():
+    with _undo_lock:
+        stack = _load_undo()
+        if not stack:
+            return None
+        b = stack.pop()
+        for t in b["trash"]:
+            if os.path.isdir(t["path"]) and not os.path.exists(os.path.join(LIB, t["vid"])):
+                shutil.move(t["path"], os.path.join(LIB, t["vid"]))
+        for c in reversed(b["changes"]):
+            rj = os.path.join(LIB, c["vid"], "reel.json")
+            try:
+                with open(rj, encoding="utf-8") as f:
+                    r = json.load(f)
+            except (OSError, ValueError):
+                continue
+            for k, v in c["old"].items():
+                if v == _GONE:
+                    r.pop(k, None)
+                else:
+                    r[k] = v
+            with open(rj, "w", encoding="utf-8") as f:
+                json.dump(r, f, ensure_ascii=False, indent=1)
+        cloud_info["dirty"] = True
+        _save_undo(stack)
+        return b["label"]
+
+
+def undo_peek():
+    stack = _load_undo()
+    return {"label": stack[-1]["label"], "at": stack[-1].get("last", stack[-1]["at"])} if stack else None
+
+
 def update_reel(vid, **changes):
     rj = os.path.join(LIB, vid, "reel.json")
     with open(rj, encoding="utf-8") as f:
         r = json.load(f)
+    b = getattr(_rec, "batch", None)
+    if b is not None:
+        old = {k: r.get(k, _GONE) for k in changes if r.get(k, _GONE) != changes[k]}
+        if old:
+            b["changes"].append({"vid": vid, "old": old})
     r.update(changes)
     with open(rj, "w", encoding="utf-8") as f:
         json.dump(r, f, ensure_ascii=False, indent=1)
@@ -251,9 +342,26 @@ def refresh_stats():
         stats_state["refreshing"] = False
 
 
+GAME_URL = "https://play.fragle.workers.dev"
+game_counts = {"rows": [], "at": 0, "error": None}
+
+
+def refresh_game_counts():
+    """Daily totals from the game's bio-link counter: visits from /ig, games started and finished, per source."""
+    try:
+        req = urllib.request.Request(GAME_URL + "/api/counts?days=60", headers={"User-Agent": "FragleStudio/1.0"})  # Cloudflare blocks Python's default one
+        with urllib.request.urlopen(req, timeout=10) as r:
+            game_counts["rows"] = json.load(r).get("rows", [])
+        game_counts["error"] = None
+    except Exception as e:
+        game_counts["error"] = str(e)
+    game_counts["at"] = time.time()
+
+
 def stats_loop():
     time.sleep(5)
     while True:
+        refresh_game_counts()
         refresh_stats()
         time.sleep(30 * 60)
 
@@ -425,28 +533,76 @@ def refresh_posters():
 
 # ---------- import ----------
 IMPORT_FILES = ("reel.json", "video.mp4", "poster.jpg")
+IMPORT_DIRS = [os.path.join(os.path.expanduser("~"), d) for d in ("Downloads", "Desktop")]
 
 
-def import_zip(data):
-    """Adds the videos in a .zip (folders with reel.json + video.mp4, like library/) to the library."""
-    try:
-        z = zipfile.ZipFile(io.BytesIO(data))
-    except zipfile.BadZipFile:
-        raise ValueError("That isn't a .zip file.")
-    names = set(z.namelist())
-    folders = sorted({n[:-len("reel.json")] for n in names if n.endswith("reel.json") and not n.startswith("__MACOSX")})
-    added, skipped = [], []
-    for folder in folders:
-        vid = folder.rstrip("/").split("/")[-1]
-        if not re.fullmatch(r"[\w-]{1,60}", vid) or vid.startswith("_") or folder + "video.mp4" not in names:
-            skipped.append(vid or folder)
+class _ZipSrc:
+    """A .zip seen as a set of paths ("38-goth/reel.json") that can be opened."""
+    def __init__(self, f):
+        try:
+            self.z = zipfile.ZipFile(f)
+        except zipfile.BadZipFile:
+            raise ValueError("That isn't a .zip file.")
+        self.names = {n for n in self.z.namelist() if not n.startswith("__MACOSX")}
+
+    def open(self, name):
+        return self.z.open(name)
+
+    def close(self):
+        self.z.close()
+
+
+class _DirSrc:
+    """An unzipped folder, same shape as _ZipSrc. Looks three levels deep (Windows "Extract all" adds one)."""
+    def __init__(self, root):
+        self.root, self.names = root, set()
+        base, seen = root.rstrip("\\/").count(os.sep), 0
+        for d, subs, files in os.walk(root):
+            seen += len(files) + len(subs)
+            if d.count(os.sep) - base >= 3 or seen > 5000:  # not a Fragle folder: don't crawl it
+                subs[:] = []
+            for f in files:
+                if f in IMPORT_FILES:
+                    self.names.add(os.path.relpath(os.path.join(d, f), root).replace(os.sep, "/"))
+
+    def open(self, name):
+        return open(os.path.join(self.root, *name.split("/")), "rb")
+
+    def close(self):
+        pass
+
+
+def _src_for(path):
+    return _DirSrc(path) if os.path.isdir(path) else _ZipSrc(path)
+
+
+def _video_folders(names):
+    """(folder prefix, video id) for every folder that has both reel.json and video.mp4."""
+    out = []
+    for n in sorted(names):
+        if not n.endswith("reel.json"):
             continue
+        folder = n[:-len("reel.json")]
+        vid = folder.rstrip("/").split("/")[-1]
+        if folder + "video.mp4" in names and re.fullmatch(r"[\w-]{1,60}", vid) and not vid.startswith("_"):
+            out.append((folder, vid))
+    return out
+
+
+def import_source(src):
+    """Copies every new video in a zip or folder into the library. Videos already there are skipped."""
+    folders = _video_folders(src.names)
+    if not folders:
+        raise ValueError("No Fragle videos in there (each needs a folder with reel.json and video.mp4).")
+    added, skipped = [], []
+    for folder, vid in folders:
         if os.path.exists(os.path.join(LIB, vid)):
-            skipped.append(vid)  # already in the library
+            skipped.append(vid)
             continue
         try:
-            reel = json.loads(z.read(folder + "reel.json").decode("utf-8"))
-        except (ValueError, UnicodeDecodeError):
+            with src.open(folder + "reel.json") as f:
+                reel = json.loads(f.read().decode("utf-8"))
+        except (ValueError, UnicodeDecodeError, OSError):
             skipped.append(vid)
             continue
         for k in ("posted", "posted_at", "scheduled_at", "media_id", "permalink", "post_error"):
@@ -457,9 +613,9 @@ def import_zip(data):
         shutil.rmtree(tmp, ignore_errors=True)
         os.makedirs(tmp)
         for f in IMPORT_FILES[1:]:
-            if folder + f in names:
-                with z.open(folder + f) as src, open(os.path.join(tmp, f), "wb") as dst:
-                    shutil.copyfileobj(src, dst)
+            if folder + f in src.names:
+                with src.open(folder + f) as a, open(os.path.join(tmp, f), "wb") as b:
+                    shutil.copyfileobj(a, b, 1024 * 1024)
         if not os.path.exists(os.path.join(tmp, "poster.jpg")):
             subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", "4", "-i", os.path.join(tmp, "video.mp4"), "-frames:v", "1",
                             "-vf", "scale=540:-1", "-q:v", "3", os.path.join(tmp, "poster.jpg")], capture_output=True)
@@ -468,9 +624,71 @@ def import_zip(data):
             json.dump(reel, f, ensure_ascii=False, indent=1)
         os.replace(tmp, os.path.join(LIB, vid))
         added.append(vid)
-    if not folders:
-        raise ValueError("No Fragle videos in that .zip (each needs a folder with reel.json and video.mp4).")
     return added, skipped
+
+
+def import_zip(data):
+    src = _ZipSrc(io.BytesIO(data))
+    try:
+        return import_source(src)
+    finally:
+        src.close()
+
+
+def import_path(path):
+    src = _src_for(path)
+    try:
+        return import_source(src)
+    finally:
+        src.close()
+
+
+_scan_cache = {}  # path -> (mtime, video ids): a zip or folder is only opened again when it changes
+
+
+def _videos_in(e):
+    mt = e.stat().st_mtime
+    hit = _scan_cache.get(e.path)
+    if hit and hit[0] == mt:
+        return hit[1]
+    try:
+        src = _src_for(e.path)
+        try:
+            vids = [v for _, v in _video_folders(src.names)]
+        finally:
+            src.close()
+    except (OSError, ValueError, zipfile.BadZipFile):
+        vids = []
+    _scan_cache[e.path] = (mt, vids)
+    return vids
+
+
+def find_imports():
+    """Zips and folders in Downloads and Desktop that hold videos not yet in the library, newest first."""
+    have = set(os.listdir(LIB)) if os.path.isdir(LIB) else set()
+    found, seen = [], set()
+    for base in IMPORT_DIRS:
+        try:
+            entries = sorted((e for e in os.scandir(base) if not e.name.startswith(".")), key=lambda e: -e.stat().st_mtime)[:150]
+        except OSError:
+            continue
+        for e in entries:
+            try:
+                is_zip = e.is_file() and e.name.lower().endswith(".zip") and e.stat().st_size < 4 * 1024 ** 3
+                if not (is_zip or e.is_dir()):
+                    continue
+                vids = _videos_in(e)
+            except OSError:
+                continue
+            new = [v for v in vids if v not in have]
+            key = tuple(sorted(new))
+            if not new or key in seen:  # the zip and the folder Windows unzipped it to: list once
+                continue
+            seen.add(key)
+            found.append({"path": e.path, "name": e.name[:-4] if is_zip else e.name, "kind": "zip" if is_zip else "folder",
+                          "where": os.path.basename(base), "new": len(new), "total": len(vids), "mtime": e.stat().st_mtime})
+    found.sort(key=lambda x: -x["mtime"])
+    return found[:8]
 
 
 # ---------- phone access ----------
@@ -645,12 +863,17 @@ class Handler(SimpleHTTPRequestHandler):
             self.path = "/ui/index.html"
             return super().do_GET()
         if path == "/api/stats":
-            return self.send_json({**load_stats(), **stats_state})
+            if time.time() - game_counts["at"] > 600:
+                game_counts["at"] = time.time()
+                threading.Thread(target=refresh_game_counts, daemon=True).start()
+            return self.send_json({**load_stats(), **stats_state, "game": game_counts})
+        if path == "/api/import/scan":
+            return self.send_json({"found": [] if self.is_phone() else [{k: f[k] for k in ("path", "name", "kind", "where", "new", "total")} for f in find_imports()]})
         if path == "/api/state":
             with lock:
                 js = [dict(j) for j in jobs[-20:]]
             return self.send_json({"videos": list_videos(), "jobs": js, "checks": checks(), "setup": installer.state,
-                                   "ig": ig_public(), "posting": posting, "now": time.time(),
+                                   "ig": ig_public(), "posting": posting, "now": time.time(), "undo": undo_peek(),
                                    "version": updater.current(), "update": updater.state,
                                    "cloud": {"on": cloud.enabled(), "url": cloud.load().get("url"), "setup": cloud.state,
                                              "last_sync": cloud_info["last_sync"], "error": cloud_info["error"], "progress": cloud_info["progress"],
@@ -669,8 +892,17 @@ class Handler(SimpleHTTPRequestHandler):
         if not self.allowed_origin():
             return self.send_json({"error": "forbidden"}, 403)
         path = urlparse(self.path).path
-        if self.is_phone() and (path in ("/api/quit", "/api/update") or path.startswith("/api/phone") or path.endswith("/reveal-folder")):
+        if self.is_phone() and (path in ("/api/quit", "/api/update", "/api/import/path") or path.startswith("/api/phone") or path.endswith("/reveal-folder")):
             return self.send_json({"error": "Do this on the PC."}, 403)
+        if path == "/api/import/path":
+            want = (self.body() or {}).get("path")
+            if not any(f["path"] == want for f in find_imports()):  # only what the scan offered
+                return self.send_json({"error": "That file isn't in Downloads or on the Desktop any more."}, 400)
+            try:
+                added, skipped = import_path(want)
+            except (ValueError, OSError) as e:
+                return self.send_json({"error": str(e)}, 400)
+            return self.send_json({"ok": True, "added": added, "skipped": skipped})
         if path == "/api/import":
             n = int(self.headers.get("Content-Length") or 0)
             if n <= 0 or n > 1500 * 1024 * 1024:
@@ -725,26 +957,31 @@ class Handler(SimpleHTTPRequestHandler):
             if path == "/api/instagram/disconnect":
                 instagram.disconnect()
                 return self.send_json({"ok": True})
+            if path == "/api/undo":
+                label = undo_last()
+                return self.send_json({"ok": True, "undone": label} if label else {"error": "Nothing to undo."}, 200 if label else 400)
             if path == "/api/schedule/fill":
                 b = self.body()
                 times = [t for t in b.get("times", []) if re.fullmatch(r"\d\d:\d\d", str(t))][:6] or ["18:00"]
-                if b.get("replace"):
-                    for v in list_videos():
-                        if v["scheduled_at"] and not v["posted"] and v["id"] not in posting:
-                            update_reel(v["id"], scheduled_at=None)
-                cfg = instagram.load()
-                cfg.update(times=times, per_day=len(times))
-                instagram.save(cfg)
-                n = fill_schedule(times, max(1, min(366, int(b.get("days", 14)))), bool(b.get("vary", True)))
-                return self.send_json({"ok": True, "placed": n})
+                with undoable("Filled the calendar"):
+                    if b.get("replace"):
+                        for v in list_videos():
+                            if v["scheduled_at"] and not v["posted"] and v["id"] not in posting:
+                                update_reel(v["id"], scheduled_at=None)
+                    cfg = instagram.load()
+                    cfg.update(times=times, per_day=len(times))
+                    instagram.save(cfg)
+                    n = fill_schedule(times, max(1, min(366, int(b.get("days", 14)))), bool(b.get("vary", True)))
+                return self.send_json({"ok": True, "placed": n, "undo": "Filled the calendar"})
             if path == "/api/schedule/clear":
                 ids = self.body().get("ids")  # None = everything upcoming
                 n = 0
-                for v in list_videos():
-                    if v["scheduled_at"] and not v["posted"] and v["id"] not in posting and (ids is None or v["id"] in ids):
-                        update_reel(v["id"], scheduled_at=None)
-                        n += 1
-                return self.send_json({"ok": True, "removed": n})
+                with undoable("Cleared the calendar"):
+                    for v in list_videos():
+                        if v["scheduled_at"] and not v["posted"] and v["id"] not in posting and (ids is None or v["id"] in ids):
+                            update_reel(v["id"], scheduled_at=None)
+                            n += 1
+                return self.send_json({"ok": True, "removed": n, "undo": "Cleared the calendar"})
             if path == "/api/cloud/setup":
                 ig = instagram.load()
                 if not ig.get("token"):
@@ -759,8 +996,9 @@ class Handler(SimpleHTTPRequestHandler):
                 cloud.turn_off()
                 return self.send_json({"ok": True})
             if path == "/api/stats/refresh":
+                refresh_game_counts()
                 refresh_stats()
-                return self.send_json({**load_stats(), **stats_state})
+                return self.send_json({**load_stats(), **stats_state, "game": game_counts})
             if path == "/api/update":
                 def run():
                     if updater.check_and_apply():
@@ -780,8 +1018,9 @@ class Handler(SimpleHTTPRequestHandler):
                     return self.send_json({"error": "The caption can't be empty."}, 400)
                 if len(cap) > 2200:
                     return self.send_json({"error": "Instagram allows 2,200 characters at most."}, 400)
-                update_reel(m.group(1), caption=cap)
-                return self.send_json({"ok": True})
+                with undoable("Caption changed"):
+                    update_reel(m.group(1), caption=cap)
+                return self.send_json({"ok": True, "undo": "Caption changed"})
             m = re.fullmatch(r"/api/videos/([\w-]+)/publish", path)
             if m and os.path.isdir(os.path.join(LIB, m.group(1))):
                 if not instagram.load().get("token"):
@@ -796,8 +1035,10 @@ class Handler(SimpleHTTPRequestHandler):
                     when = parse_local(at) if at else None
                 except ValueError:
                     return self.send_json({"error": "That date doesn't look right."}, 400)
-                update_reel(m.group(1), scheduled_at=when, post_error=None)
-                return self.send_json({"ok": True})
+                label = "Scheduled" if when else "Unscheduled"
+                with undoable(label):
+                    update_reel(m.group(1), scheduled_at=when, post_error=None)
+                return self.send_json({"ok": True, "undo": label})
             m = re.fullmatch(r"/api/videos/([\w-]+)/(posted|delete|reveal-folder)", path)
             if m:
                 vid, action = m.group(1), m.group(2)
@@ -805,10 +1046,16 @@ class Handler(SimpleHTTPRequestHandler):
                     return self.send_json({"error": "not found"}, 404)
                 if action == "posted":
                     p = bool(self.body().get("posted"))
-                    update_reel(vid, posted=p, posted_at=time.time() if p else None, scheduled_at=None)
+                    with undoable("Marked posted" if p else "Marked not posted"):
+                        update_reel(vid, posted=p, posted_at=time.time() if p else None, scheduled_at=None)
+                    return self.send_json({"ok": True, "undo": "Marked posted" if p else "Marked not posted"})
                 elif action == "delete":
                     os.makedirs(TRASH, exist_ok=True)
-                    shutil.move(os.path.join(LIB, vid), os.path.join(TRASH, f"{vid}-{int(time.time())}"))
+                    dest = os.path.join(TRASH, f"{vid}-{int(time.time())}")
+                    shutil.move(os.path.join(LIB, vid), dest)
+                    with undoable("Deleted"):
+                        _rec.batch["trash"].append({"vid": vid, "path": dest})
+                    return self.send_json({"ok": True, "undo": "Deleted"})
                 elif action == "reveal-folder":
                     folder = os.path.join(LIB, vid)
                     if sys.platform.startswith("win"):

@@ -1,0 +1,21 @@
+// Cloudflare deploy config for the game: a static-assets Worker served at https://play.fragle.workers.dev/
+// It sits at the repo root because Cloudflare Workers Builds runs `npx wrangler deploy` from the root on every push to the branch.
+// Deploy by hand with the same command from the repo root.
+{
+  "name": "play",
+  "main": "fragrance-game/worker.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "assets": {
+    "directory": "./fragrance-game",
+    "not_found_handling": "404-page",
+    "html_handling": "auto-trailing-slash",
+    "binding": "ASSETS",
+    // these paths go to worker.js (the bio-link counter); everything else is a plain file
+    "run_worker_first": ["/ig", "/ig/", "/hit", "/api/*"]
+  },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "fragle-counts", "database_id": "c11b91b6-5e46-4ee8-b967-70b41f2112d5" }
+  ]
+}

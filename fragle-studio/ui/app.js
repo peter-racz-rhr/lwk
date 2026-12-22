@@ -19,15 +19,33 @@ async function api(path, body) {
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+  if (data.undo) {  // the change can be taken back: the next toast gets an Undo button (or show one if the caller doesn't toast)
+    const mine = pendingUndo = { label: data.undo };
+    setTimeout(() => { if (pendingUndo === mine) toast(data.undo); }, 60);
+  }
   return data;
 }
+let pendingUndo = null;
 function toast(msg) {
-  const t = $("#toast");
-  t.textContent = msg;
+  const t = $("#toast"), withUndo = !!pendingUndo;
+  pendingUndo = null;
+  t.innerHTML = esc(msg) + (withUndo ? `<button class="toast-undo" type="button">Undo</button>` : "");
+  t.classList.toggle("act", withUndo);
   t.classList.add("on");
   clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => t.classList.remove("on"), 2600);
+  toast.timer = setTimeout(() => t.classList.remove("on", "act"), withUndo ? 7000 : 2600);
 }
+async function undo() {
+  try {
+    const d = await api("/api/undo", {});
+    toast(`Undone: ${d.undone.toLowerCase()}`);
+    refresh(true);
+  } catch (err) { toast(err.message); }
+}
+document.addEventListener("click", (e) => { if (e.target.closest(".toast-undo")) { $("#toast").classList.remove("on", "act"); undo(); } });
+document.addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "z" && !e.target.closest("input, textarea, [contenteditable]")) { e.preventDefault(); undo(); }
+});
 
 /* ---------- helpers ---------- */
 const now = () => Date.now() / 1000 + skew;
@@ -94,82 +112,118 @@ function niceMax(v) {
   const p = Math.pow(10, Math.floor(Math.log10(v))), n = v / p;
   return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10) * p;
 }
-function axis(W, H, P, max) {
-  let g = "";
-  for (let i = 0; i <= 4; i++) {
-    const y = P.t + (H - P.t - P.b) * (1 - i / 4);
-    g += `<line class="grid-l" x1="${P.l}" x2="${W - P.r}" y1="${y}" y2="${y}"/><text class="axis-t" x="${P.l - 8}" y="${y + 4}" text-anchor="end">${fmt(max * i / 4)}</text>`;
+// Smooth line through points that never overshoots (monotone cubic), so a dip never draws below zero.
+function smoothPath(p) {
+  const n = p.length, f = (v) => v.toFixed(1);
+  if (n < 2) return n ? `M${f(p[0][0])},${f(p[0][1])}` : "";
+  const dx = [], m = [], t = [];
+  for (let i = 0; i < n - 1; i++) { dx[i] = p[i + 1][0] - p[i][0]; m[i] = (p[i + 1][1] - p[i][1]) / dx[i]; }
+  t[0] = m[0]; t[n - 1] = m[n - 2];
+  for (let i = 1; i < n - 1; i++) t[i] = m[i - 1] * m[i] <= 0 ? 0 : (m[i - 1] + m[i]) / 2;
+  for (let i = 0; i < n - 1; i++) {
+    if (m[i] === 0) { t[i] = t[i + 1] = 0; continue; }
+    const a = t[i] / m[i], b = t[i + 1] / m[i], q = a * a + b * b;
+    if (q > 9) { const k = 3 / Math.sqrt(q); t[i] = k * a * m[i]; t[i + 1] = k * b * m[i]; }
   }
-  return g;
+  let d = `M${f(p[0][0])},${f(p[0][1])}`;
+  for (let i = 0; i < n - 1; i++) {
+    const h = dx[i] / 3;
+    d += `C${f(p[i][0] + h)},${f(p[i][1] + t[i] * h)} ${f(p[i + 1][0] - h)},${f(p[i + 1][1] - t[i + 1] * h)} ${f(p[i + 1][0])},${f(p[i + 1][1])}`;
+  }
+  return d;
 }
-const barPath = (x, y, w, h, r) => h <= 0 ? "" : `M${x},${y + h}V${y + Math.min(r, h)}Q${x},${y} ${x + Math.min(r, w / 2)},${y}H${x + w - Math.min(r, w / 2)}Q${x + w},${y} ${x + w},${y + Math.min(r, h)}V${y + h}Z`;
+// Tick values for an axis from 0 to max: whole numbers when the range is small, so no "1, 1, 0" labels.
+function ticksFor(max) {
+  if (max <= 4) return Array.from({ length: max + 1 }, (_, i) => i);
+  return [0, max / 2, max];
+}
+function niceTop(v) {
+  if (v <= 4) return Math.max(1, Math.ceil(v));
+  const p = Math.pow(10, Math.floor(Math.log10(v))), n = v / p;
+  return [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find((k) => n <= k) * p;
+}
+const niceInt = niceTop;
 
-// Dot-matrix columns: each column is one Reel (or day), filled from the bottom; unlit dots show the scale.
-function dotChart(el, rows, series, { empty, aria, tip, exact, xEvery, today }) {
+// Curve chart. `up` series rise from the baseline; `down` series mirror below it (a comparison, like posted vs scheduled).
+// The first `up` series leads: thicker line, a soft fill and an end dot. The others are thinner.
+function curveChart(el, rows, { up, down = [], empty, aria, tip, today, height }) {
   if (!rows.length) return void (el.innerHTML = `<div class="chart-empty">${empty}</div>`);
-  const W = 720, H = exact ? 170 : 240, P = { l: exact ? 30 : 44, r: 8, t: 10, b: 26 };
-  const tot = (r) => series.reduce((s, k) => s + (r[k.key] || 0), 0);
-  const peak = Math.max(...rows.map(tot));
-  const max = exact ? Math.max(3, peak) : niceMax(peak);
-  const ROWS = exact ? max : 14, plotH = H - P.t - P.b, cell = plotH / ROWS;
-  const bw = (W - P.l - P.r) / rows.length, sub = Math.max(1, Math.min(4, Math.floor((bw - 2) / cell)));
-  const cw = (bw - 2) / sub, size = Math.max(2, Math.min(cell, cw) * .74), rr = Math.min(2, size / 3);
+  const W = Math.max(320, el.clientWidth || 720), H = height || (down.length ? 260 : 250), P = { l: 44, r: 14, t: 14, b: 28 };
+  const plotW = W - P.l - P.r, plotH = H - P.t - P.b, n = rows.length;
+  const val = (r, s) => +r[s.key] || 0;
+  const peak = (ss) => Math.max(0, ...rows.flatMap((r) => ss.map((s) => val(r, s))));
+  const Mu = niceInt(Math.max(peak(up), 1)), Md = down.length ? niceInt(Math.max(peak(down), 1)) : 1;
+  const y0 = down.length ? P.t + plotH / 2 : P.t + plotH, half = down.length ? plotH / 2 : plotH;
+  const X = (i) => P.l + plotW * (n === 1 ? .5 : i / (n - 1));
+  const Yu = (v) => y0 - v / Mu * half, Yd = (v) => y0 + v / Md * half;
   let g = "";
-  const ticks = exact ? [0, Math.round(max / 2), max] : [0, max / 2, max];
-  ticks.forEach((v) => { const y = P.t + plotH * (1 - v / max); g += `<text class="axis-t" x="${P.l - 8}" y="${y + 4}" text-anchor="end">${fmt(v)}</text>`; });
-  rows.forEach((r, i) => {
-    const x0 = P.l + bw * i + 1;
-    // how many dots each series gets (rounded so the stack adds up)
-    let acc = 0, lit = [];
-    series.forEach((s) => { const a0 = Math.round(acc / max * ROWS); acc += r[s.key] || 0; const a1 = Math.round(acc / max * ROWS); for (let k = a0; k < a1; k++) lit[k] = s.color; });
-    if (!exact && tot(r) > 0 && !lit.length) lit[0] = series.find((s) => r[s.key] > 0).color;  // tiny but not zero: show one dot
-    for (let k = 0; k < ROWS; k++) {
-      const y = P.t + plotH - cell * (k + 1) + (cell - size) / 2;
-      for (let c = 0; c < sub; c++) {
-        const x = x0 + cw * c + (cw - size) / 2;
-        g += `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${size.toFixed(1)}" height="${size.toFixed(1)}" rx="${rr}" fill="${lit[k] || "var(--dot-off)"}"/>`;
-      }
-    }
-    const id = `d${el.id}${i}`;
-    tips[id] = tip(r);
-    g += `<rect class="hit" data-tip="${id}" data-open="${esc(r._vid || "")}" data-link="${esc(r.permalink || "")}" x="${P.l + bw * i}" y="${P.t}" width="${bw}" height="${plotH}"/>`;
-    const every = xEvery || Math.ceil(rows.length / 8);
-    if ((i % every === 0 && (today == null || Math.abs(i - today) > 2)) || i === today)
-      g += `<text class="axis-t" x="${P.l + bw * i + bw / 2}" y="${H - 8}" text-anchor="middle" ${i === today ? 'style="fill:var(--text)"' : ""}>${esc(i === today ? "today" : r._x)}</text>`;
+  const tk = [...ticksFor(Mu).filter(Boolean).map((v) => [Yu(v), fmt(v)]), ...(down.length ? ticksFor(Md).filter(Boolean).map((v) => [Yd(v), fmt(v)]) : [])];
+  [0].forEach(() => {
+    tk.forEach(([y, l]) => {
+      g += `<line class="grid-l" x1="${P.l}" x2="${W - P.r}" y1="${y}" y2="${y}"/><text class="axis-t" x="${P.l - 10}" y="${y + 4}" text-anchor="end">${l}</text>`;
+    });
   });
-  if (today != null && today >= 0) { const x = P.l + bw * today; g += `<rect x="${x}" y="${P.t - 4}" width="${bw}" height="${plotH + 8}" rx="4" fill="none" stroke="var(--line-strong)" stroke-dasharray="3 3"/>`; }
+  g += `<line class="base-l" x1="${P.l}" x2="${W - P.r}" y1="${y0}" y2="${y0}"/><text class="axis-t" x="${P.l - 10}" y="${y0 + 4}" text-anchor="end">0</text>`;
+  if (today != null && today >= 0) g += `<line class="today-l" x1="${X(today)}" x2="${X(today)}" y1="${P.t - 4}" y2="${H - P.b}"/>`;
+  const draw = (s, Y, lead, fill) => {
+    const pts = rows.map((r, i) => [X(i), Y(val(r, s))]);
+    const line = smoothPath(pts);
+    let out = "";
+    if (lead || fill) out += `<path d="${line}L${pts[n - 1][0].toFixed(1)},${y0}L${pts[0][0].toFixed(1)},${y0}Z" fill="${s.color}" opacity="${lead ? .12 : .08}"/>`;
+    out += `<path d="${line}" fill="none" stroke="${s.color}" stroke-width="${lead ? 2.25 : 1.5}" opacity="${lead ? 1 : .8}" stroke-linecap="round" stroke-linejoin="round"/>`;
+    if (lead || n === 1) { const [x, y] = pts[n - 1]; out += `<circle cx="${x}" cy="${y}" r="3.5" fill="${s.color}" stroke="var(--panel)" stroke-width="2"/>`; }
+    return out;
+  };
+  // draw the quiet series first so the lead sits on top
+  up.slice(1).forEach((s) => g += draw(s, Yu, false));
+  down.forEach((s, k) => g += draw(s, Yd, false, k === 0));
+  g += draw(up[0], Yu, true);
+  const seg = plotW / Math.max(1, n - 1);
+  rows.forEach((r, i) => {
+    const id = `c${el.id}${i}`;
+    tips[id] = tip(r);
+    const x = n === 1 ? P.l : Math.max(P.l, X(i) - seg / 2), w = n === 1 ? plotW : Math.min(seg, W - P.r - x);
+    g += `<rect class="hit" data-tip="${id}" data-open="${esc(r._vid || "")}" data-link="${esc(r.permalink || "")}" x="${x}" y="${P.t}" width="${w}" height="${plotH}"/>`;
+  });
+  // about six x labels, never the same text twice in a row
+  const every = Math.max(1, Math.ceil(n / 6));
+  let lastLbl = null;
+  rows.forEach((r, i) => {
+    const isToday = i === today;
+    if (!isToday && (i % every || (today != null && Math.abs(i - today) < every / 2))) return;
+    const lbl = isToday ? "today" : r._x;
+    if (lbl === lastLbl) return;
+    lastLbl = lbl;
+    const anchor = n > 1 && i === 0 ? "start" : n > 1 && i === n - 1 ? "end" : "middle";
+    g += `<text class="axis-t${isToday ? " now" : ""}" x="${X(i)}" y="${H - 8}" text-anchor="${anchor}">${esc(lbl)}</text>`;
+  });
   el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(aria)}">${g}</svg>`;
-}
-function barChart(el, rows, { key, color, label, tipFn }) {
-  dotChart(el, rows, [{ key, color }], { empty: label, aria: label, tip: tipFn });
-}
-function stackChart(el, rows, series, emptyMsg) {
-  dotChart(el, rows, series, { empty: emptyMsg, aria: "Engagement per Reel",
-    tip: (r) => `<b>${esc(r._title)}</b><br><span class="muted">${esc(r._x)}</span>` + series.map((s) => `<div class="row-t"><span><i style="background:${s.color}"></i>${s.name}</span><b>${fmt(r[s.key] || 0)}</b></div>`).join("") });
 }
 
 function lineChart(el, pts) {
-  const W = 360, H = 200, P = { l: 44, r: 10, t: 12, b: 26 };
+  const W = Math.max(280, el.clientWidth || 360), H = 200, P = { l: 48, r: 14, t: 14, b: 28 };
   const vals = pts.map((p) => p.v);
   const lo = Math.min(...vals), hi = Math.max(...vals);
-  const pad0 = Math.max(1, Math.ceil((hi - lo) * .2));
-  const min = Math.max(0, lo - pad0), max = hi + pad0;
+  const step = niceTop(Math.max(1, (hi - lo) / 3));
+  const min = Math.max(0, Math.floor(lo / step) * step), max = Math.max(min + step, Math.ceil(hi / step) * step + (hi % step === 0 ? step : 0));
   const X = (i) => P.l + (W - P.l - P.r) * (pts.length === 1 ? .5 : i / (pts.length - 1));
   const Y = (v) => P.t + (H - P.t - P.b) * (1 - (v - min) / (max - min));
   let g = "";
-  for (let i = 0; i <= 3; i++) {
-    const v = min + (max - min) * i / 3, y = Y(v);
-    g += `<line class="grid-l" x1="${P.l}" x2="${W - P.r}" y1="${y}" y2="${y}"/><text class="axis-t" x="${P.l - 8}" y="${y + 4}" text-anchor="end">${fmt(v)}</text>`;
+  for (let v = min + step; v <= max + 1e-9; v += step) {
+    const y = Y(v);
+    g += `<line class="grid-l" x1="${P.l}" x2="${W - P.r}" y1="${y}" y2="${y}"/><text class="axis-t" x="${P.l - 10}" y="${y + 4}" text-anchor="end">${fmt(v)}</text>`;
   }
-  const d = pts.map((p, i) => `${i ? "L" : "M"}${X(i)},${Y(p.v)}`).join("");
-  g += `<path d="${d}" fill="none" stroke="var(--s1)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
-  const last = pts[pts.length - 1];
-  g += `<circle cx="${X(pts.length - 1)}" cy="${Y(last.v)}" r="4.5" fill="var(--s1)" stroke="var(--panel)" stroke-width="2"/>`;
+  g += `<line class="base-l" x1="${P.l}" x2="${W - P.r}" y1="${Y(min)}" y2="${Y(min)}"/><text class="axis-t" x="${P.l - 10}" y="${Y(min) + 4}" text-anchor="end">${fmt(min)}</text>`;
+  const p = pts.map((q, i) => [X(i), Y(q.v)]), d = smoothPath(p), base = Y(min);
+  g += `<path d="${d}L${p[p.length - 1][0].toFixed(1)},${base}L${p[0][0].toFixed(1)},${base}Z" fill="var(--s1)" opacity=".12"/>`;
+  g += `<path d="${d}" fill="none" stroke="var(--s1)" stroke-width="2.25" stroke-linejoin="round" stroke-linecap="round"/>`;
+  const last = p[p.length - 1];
+  g += `<circle cx="${last[0]}" cy="${last[1]}" r="3.5" fill="var(--s1)" stroke="var(--panel)" stroke-width="2"/>`;
   const seg = (W - P.l - P.r) / Math.max(1, pts.length - 1);
-  pts.forEach((p, i) => {
+  pts.forEach((q, i) => {
     const id = `f${i}`;
-    tips[id] = `<b>${fmt(p.v)} followers</b><br><span class="muted">${esc(p.label)}</span>`;
-    g += `<rect class="hit" data-tip="${id}" x="${X(i) - seg / 2}" y="${P.t}" width="${seg}" height="${H - P.t - P.b}"/>`;
+    tips[id] = `<b>${fmt(q.v)} followers</b><br><span class="muted">${esc(q.label)}</span>`;
+    g += `<rect class="hit" data-tip="${id}" x="${Math.max(P.l, X(i) - seg / 2)}" y="${P.t}" width="${seg}" height="${H - P.t - P.b}"/>`;
   });
   [0, pts.length - 1].forEach((i) => { if (pts[i]) g += `<text class="axis-t" x="${X(i)}" y="${H - 8}" text-anchor="${i ? "end" : "start"}">${esc(pts[i].label)}</text>`; });
   el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Followers over time">${g}</svg>`;
@@ -183,12 +237,47 @@ function rhythmChart(el) {
   const postedTimes = (stats.media || []).length ? stats.media.map((m) => new Date(m.timestamp).getTime() / 1000) : posted().map((v) => v.posted_at).filter(Boolean);
   postedTimes.forEach((t) => { const i = idx(t); if (i >= 0) days[i].posted++; });
   scheduled().forEach((v) => { const i = idx(v.scheduled_at); if (i >= 0) days[i].sched++; });
-  days.forEach((d) => { d._x = new Date(d.ts * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" }); });
-  const box = document.createElement("div");
-  dotChart(box, days, [{ key: "posted", color: "var(--s3)" }, { key: "sched", color: "var(--s1)" }], {
-    empty: "", aria: "Posts per day", exact: true, xEvery: 7, today: idx(now()),
-    tip: (d) => `<b>${esc(dayLabel(d.ts))}</b><div class="row-t"><span><i style="background:var(--s3)"></i>Posted</span><b>${d.posted}</b></div><div class="row-t"><span><i style="background:var(--s1)"></i>Scheduled</span><b>${d.sched}</b></div>` });
-  el.innerHTML = `<div class="legend" style="margin-bottom:8px"><span><i style="background:var(--s3)"></i>Posted</span><span><i style="background:var(--s1)"></i>Scheduled</span></div>` + box.innerHTML;
+  days.forEach((d, i) => {
+    d._x = new Date(d.ts * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+    const wk = days.slice(Math.max(0, i - 6), i + 1);
+    d.posted7 = wk.reduce((s, x) => s + x.posted, 0); d.sched7 = wk.reduce((s, x) => s + x.sched, 0);
+  });
+  el.innerHTML = `<div class="legend" style="margin-bottom:8px"><span><i style="background:var(--s3)"></i>Posted, above</span><span><i style="background:var(--s1)"></i>Scheduled, below</span></div><div id="ch-rhythm-svg"></div><p class="muted small" style="margin-top:4px">Each point counts the posts in the 7 days up to that day</p>`;
+  curveChart($("#ch-rhythm-svg"), days, {
+    up: [{ key: "posted7", color: "var(--s3)" }], down: [{ key: "sched7", color: "var(--s1)" }],
+    empty: "", aria: "Posts per day: posted above the line, scheduled below", today: idx(now()), height: 200,
+    tip: (d) => `<b>${esc(dayLabel(d.ts))}</b><div class="row-t"><span><i style="background:var(--s3)"></i>Posted that day</span><b>${d.posted}</b></div><div class="row-t"><span><i style="background:var(--s1)"></i>Scheduled that day</span><b>${d.sched}</b></div><div class="row-t"><span class="muted">Last 7 days</span><b>${d.posted7} · ${d.sched7}</b></div>` });
+}
+
+const BIO_LINK = "play.fragle.workers.dev/ig";
+// Visits through the bio link and games started, per day, from the game's own counter (daily totals only).
+function bioPanel() {
+  const rows = (stats.game && stats.game.rows) || [];
+  const n = (day, src, ev) => rows.reduce((t, r) => t + (r.day === day && (src === "*" ? true : src === "!ig" ? r.src !== "ig" : r.src === src) && r.ev === ev ? r.n : 0), 0);
+  const days = [];
+  for (let i = 29; i >= 0; i--) {
+    const d = new Date(Date.now() - i * 864e5), key = d.toISOString().slice(0, 10);
+    days.push({ ts: d.getTime() / 1000, key, _x: d.toLocaleDateString(undefined, { month: "short", day: "numeric" }),
+      visits: n(key, "ig", "visit"), igPlays: n(key, "ig", "play"), igDone: n(key, "ig", "finish"), otherPlays: n(key, "!ig", "play") });
+  }
+  const C = { visits: "var(--s1)", igPlays: "var(--s3)", otherPlays: "var(--muted)" };
+  $("#bio-legend").innerHTML = `<span><i style="background:${C.visits}"></i>Link visits</span><span><i style="background:${C.igPlays}"></i>Games from Instagram</span><span><i style="background:${C.otherPlays}"></i>Other games, below</span>`;
+  const any = days.some((d) => d.visits || d.igPlays || d.otherPlays);
+  curveChart($("#ch-bio"), any ? days : [], {
+    up: [{ key: "visits", color: C.visits }, { key: "igPlays", color: C.igPlays }], down: [{ key: "otherPlays", color: C.otherPlays }],
+    aria: "Bio link visits and games started per day", height: 220,
+    empty: `No visits yet. Put <b>${BIO_LINK}</b> in your Instagram bio, and every visit and game from it shows up here`,
+    tip: (d) => `<b>${esc(dayLabel(d.ts))}</b><div class="row-t"><span><i style="background:${C.visits}"></i>Link visits</span><b>${d.visits}</b></div><div class="row-t"><span><i style="background:${C.igPlays}"></i>Games from Instagram</span><b>${d.igPlays}</b></div><div class="row-t"><span class="muted">Finished</span><b>${d.igDone}</b></div><div class="row-t"><span><i style="background:${C.otherPlays}"></i>Other games</span><b>${d.otherPlays}</b></div>` });
+  const wk = days.slice(-7), sum = (k) => wk.reduce((t, d) => t + d[k], 0);
+  const v = sum("visits"), p = sum("igPlays"), f = sum("igDone");
+  const rate = (a, b) => b ? Math.round(a / b * 100) + "%" : "—";
+  $("#ov-bio").innerHTML = `<div class="funnel">
+      <div><span>Link visits</span><b>${fmt(v)}</b><small></small></div>
+      <div><span>Started a game</span><b>${fmt(p)}</b><small>${rate(p, v)} of visits</small></div>
+      <div><span>Finished a game</span><b>${fmt(f)}</b><small>${rate(f, p)} of starts</small></div></div>
+    <div class="bio-link"><code>${BIO_LINK}</code><button class="btn" id="bio-copy">Copy</button></div>
+    <p class="muted small">Use this as the link in your Instagram bio. It opens the game and counts the visit.${stats.game && stats.game.error ? " Couldn't reach the game's counter just now." : ""}</p>`;
+  $("#bio-copy").onclick = () => navigator.clipboard.writeText("https://" + BIO_LINK).then(() => toast("Link copied"), () => toast("Couldn't copy"));
 }
 
 /* ---------- overview ---------- */
@@ -247,17 +336,21 @@ function renderOverview() {
   const vk = hasInsights() ? "views" : "like_count";
   $("#views-sub").textContent = hasInsights() ? "last 20 Reels" : "likes shown until views are allowed";
   $("#views-sub").previousElementSibling.textContent = hasInsights() ? "Views per Reel" : "Likes per Reel";
-  barChart($("#ch-views"), rows, {
-    key: vk, color: "var(--s1)", label: ig.connected ? "No Reels on the account yet." : "Connect Instagram to see how each Reel does.",
-    tipFn: (r) => `<b>${esc(r._title)}</b><br><span class="muted">${esc(r._x)}</span><div class="row-t"><span>Views</span><b>${fmt(r.views)}</b></div><div class="row-t"><span>Reach</span><b>${fmt(r.reach)}</b></div><div class="row-t"><span>Likes</span><b>${fmt(r.like_count)}</b></div>`,
+  curveChart($("#ch-views"), rows, {
+    up: [{ key: vk, color: "var(--s1)" }], aria: hasInsights() ? "Views per Reel" : "Likes per Reel",
+    empty: ig.connected ? "No Reels on the account yet" : "Connect Instagram to see how each Reel does",
+    tip: (r) => `<b>${esc(r._title)}</b><br><span class="muted">${esc(r._x)}</span><div class="row-t"><span>Views</span><b>${fmt(r.views)}</b></div><div class="row-t"><span>Reach</span><b>${fmt(r.reach)}</b></div><div class="row-t"><span>Likes</span><b>${fmt(r.like_count)}</b></div>`,
   });
   const series = hasInsights() ? ENG : ENG.slice(0, 2);
   $("#eng-legend").innerHTML = series.map((s) => `<span><i style="background:${s.color}"></i>${s.name}</span>`).join("");
-  stackChart($("#ch-eng"), rows, series, ig.connected ? "No Reels yet." : "Connect Instagram to see likes, comments, shares and saves.");
+  // mirrored: likes above the line, the rarer actions (comments, shares, saves) below on their own scale
+  const engUp = series.filter((x) => x.key === "like_count"), engDown = series.filter((x) => x.key !== "like_count");
+  curveChart($("#ch-eng"), rows, { up: engUp, down: engDown, aria: "Engagement per Reel", empty: ig.connected ? "No Reels yet" : "Connect Instagram to see likes, comments, shares and saves",
+    tip: (r) => `<b>${esc(r._title)}</b><br><span class="muted">${esc(r._x)}</span>` + series.map((x) => `<div class="row-t"><span><i style="background:${x.color}"></i>${x.name}</span><b>${fmt(r[x.key] || 0)}</b></div>`).join("") });
 
   const fol = $("#ch-fol");
   const pts = hist.filter((h) => h.followers != null).map((h) => ({ v: h.followers, label: new Date(h.date + "T12:00").toLocaleDateString(undefined, { month: "short", day: "numeric" }) }));
-  if (!ig.connected) fol.innerHTML = `<div class="chart-empty">Connect Instagram to track followers.</div>`;
+  if (!ig.connected) fol.innerHTML = `<div class="chart-empty">Connect Instagram to track followers</div>`;
   else if (pts.length < 2) fol.innerHTML = `<div class="chart-empty"><div><div class="hero-n">${fmt(acc.followers_count)}</div><p class="muted">followers now. The line starts growing tomorrow: the app saves a snapshot every day it's open.</p></div></div>`;
   else lineChart(fol, pts.slice(-60));
 
@@ -277,6 +370,7 @@ function renderOverview() {
     ${rd < 5 ? `<p class="muted" style="margin-top:12px">Running low. <button class="link" data-goto="create">Make more</button></p>` : ""}`;
 
   rhythmChart($("#ch-rhythm"));
+  bioPanel();
 
   const top = ms.slice().sort((a, b) => (b.views ?? b.like_count ?? 0) - (a.views ?? a.like_count ?? 0)).slice(0, 10);
   $("#ov-top").innerHTML = top.length ? `<table><thead><tr><th>Reel</th><th>Status</th><th>Posted</th><th>Views</th><th>Reach</th><th>Likes</th><th>Comments</th><th>Shares</th><th>Saves</th><th>Eng. rate</th></tr></thead><tbody>${top.map((m) => {
@@ -383,7 +477,7 @@ function renderWeek() {
     const evs = layoutDay(items).map((it) => {
       const v = it.v, cls = evKind(it), drag = it.kind === "sched" && cls !== "posting";
       return `<div class="ev ${cls} ${it.n > 1 ? "narrow" : ""}" role="button" tabindex="0" data-open="${esc(v.id)}" ${drag ? `draggable="true" data-drag="${esc(v.id)}"` : ""}
-        style="top:${it.top}px;left:calc(${it.c / it.n * 100}% + 2px);width:calc(${100 / it.n}% - 6px)" title="${esc(hm(it.t) + " · " + v.hook)}">${drag ? `<span class="tick" aria-hidden="true">✓</span>` : ""}<img src="${esc(v.poster)}" alt=""><div><span class="t">${esc(v.hook)}</span><b>${hm(it.t)}${cls === "posted" ? " · posted" : cls === "posting" ? " · posting" : cls === "late" ? " · overdue" : ""}${drag && cloudIds().includes(v.id) ? '<span class="cl" title="Uploaded to the cloud poster">☁</span>' : ""}</b></div></div>`;
+        style="top:${it.top}px;left:calc(${it.c / it.n * 100}% + 2px);width:calc(${100 / it.n}% - 6px)" title="${esc(hm(it.t) + " · " + v.hook)}">${drag ? `<span class="tick" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>` : ""}<img src="${esc(v.poster)}" alt=""><div><span class="t">${esc(v.hook)}</span><b>${hm(it.t)}${cls === "posted" ? " · posted" : cls === "posting" ? " · posting" : cls === "late" ? " · overdue" : ""}${drag && cloudIds().includes(v.id) ? '<span class="cl" title="Uploaded to the cloud poster"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 18a4 4 0 0 1-.5-7.97A6 6 0 0 1 18 9a4.5 4.5 0 0 1-.5 9z"/></svg></span>' : ""}</b></div></div>`;
     }).join("");
     const nowLine = k === todayK ? `<div class="now-line" style="top:${(new Date().getHours() * 60 + new Date().getMinutes()) / 60 * HOUR}px"></div>` : "";
     body += `<div class="daycol ${past ? "past" : ""} ${k === todayK ? "today" : ""}" data-day="${i}">${evs}${nowLine}</div>`;
@@ -446,13 +540,13 @@ function renderCloud() {
   } else if (c.on) {
     const n = (c.uploaded || []).length;
     const waiting = scheduled().filter((v) => !(c.uploaded || []).includes(v.id)).length;
-    box.innerHTML = `<b>☁ Cloud posting is on</b><p>Posts go out even when this PC is off. ${n} scheduled video${n === 1 ? " is" : "s are"} in the cloud${waiting && !c.progress ? `, ${waiting} still to upload` : ""}.</p>
+    box.innerHTML = `<b><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 18a4 4 0 0 1-.5-7.97A6 6 0 0 1 18 9a4.5 4.5 0 0 1-.5 9z"/></svg>Cloud posting is on</b><p>Posts go out even when this PC is off. ${n} scheduled video${n === 1 ? " is" : "s are"} in the cloud${waiting && !c.progress ? `, ${waiting} still to upload` : ""}.</p>
       ${c.progress ? `<div class="row-c"><span class="bars busy" aria-hidden="true"><i></i><i></i><i></i></span><p><b style="display:inline">${esc(c.progress)}…</b> Keep the app open until this finishes.</p></div>` : ""}
       <p class="small">Synced ${esc(ago(c.last_sync))} · poster checked ${esc(ago(c.last_run))}</p>
       ${!c.progress ? `<button class="btn sm" id="cloud-sync" style="align-self:flex-start">Sync now</button>` : ""}
       ${c.error ? `<p class="su-err">${esc(c.error)}</p>` : ""}<button class="link" id="cloud-off" style="align-self:flex-start;padding:0">Turn off</button>`;
   } else {
-    box.innerHTML = `<b>☁ Post with your PC off</b><p>Put the poster on your free Cloudflare account. You log in once; after that it just runs.</p>
+    box.innerHTML = `<b><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 18a4 4 0 0 1-.5-7.97A6 6 0 0 1 18 9a4.5 4.5 0 0 1-.5 9z"/></svg>Post with your PC off</b><p>Put the poster on your free Cloudflare account. One login, then it runs on its own.</p>
       ${su.error ? `<p class="su-err">${esc(su.error)}</p>` : ""}
       ${ig.connected ? `<button class="primary" id="cloud-on">${su.error ? "Try again" : "Turn on cloud posting"}</button>` : `<p class="small">Connect Instagram first.</p>`}`;
   }
@@ -482,8 +576,8 @@ function renderTray() {
   $("#tray-n").textContent = ready().length;
   $("#tray-list").innerHTML = list.length ? list.map((v) => `
     <div class="drag" draggable="true" data-drag="${esc(v.id)}" data-open="${esc(v.id)}" tabindex="0" title="Drag onto the calendar">
-      <img src="${esc(v.poster)}" alt=""><div>${v.post_error ? `<b class="fail">#${esc(num(v))} · last post failed</b>` : `<b>#${esc(num(v))}</b>`}<span>${esc(v.hook)}</span></div><span class="grip" aria-hidden="true">⋮⋮</span>
-    </div>`).join("") : `<p class="empty-s">${q ? "No match." : "Everything is on the calendar. Make more on the Create page."}</p>`;
+      <img src="${esc(v.poster)}" alt=""><div>${v.post_error ? `<b class="fail">#${esc(num(v))} · last post failed</b>` : `<b>#${esc(num(v))}</b>`}<span>${esc(v.hook)}</span></div><span class="grip" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="6" r=".8"/><circle cx="15" cy="6" r=".8"/><circle cx="9" cy="12" r=".8"/><circle cx="15" cy="12" r=".8"/><circle cx="9" cy="18" r=".8"/><circle cx="15" cy="18" r=".8"/></svg></span>
+    </div>`).join("") : `<p class="empty-s">${q ? "No match." : "Everything is on the calendar. Ask the assistant for more videos."}</p>`;
 }
 $("#tray-q").addEventListener("input", renderTray);
 function calStep(n) {
@@ -1048,7 +1142,7 @@ function renderShell() {
   sp.hidden = !c.on;
   if (c.on) { sp.textContent = c.progress ? c.progress : c.error ? "Cloud: problem" : "Cloud posting on"; sp.className = "sync-pill" + (c.error ? " bad" : c.progress ? " busy" : ""); }
   const h = new Date().getHours();
-  $("#greet").textContent = (h < 5 ? "Up late?" : h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening") + (ig.connected ? "" : "");
+
 }
 const WIDE = () => matchMedia("(min-width: 1280px)").matches;
 let agentPref = null;
@@ -1082,21 +1176,120 @@ document.addEventListener("keydown", (e) => {
 });
 
 // ---------- import ----------
-$("#import-btn").addEventListener("click", () => $("#import-file").click());
-$("#import-file").addEventListener("change", async (e) => {
-  const f = e.target.files[0];
-  e.target.value = "";
-  if (!f) return;
-  const btn = $("#import-btn");
-  btn.disabled = true;
-  toast(`Importing ${f.name}…`);
+// Three ways in: one click on what's sitting in Downloads/Desktop, the Import button (one or more zips),
+// or dropping zips or unzipped folders anywhere on the window.
+let importBusy = false, found = [];
+function importDone(results) {
+  const added = results.flatMap((d) => d.added || []), skipped = results.flatMap((d) => d.skipped || []);
+  toast(added.length ? `Added ${added.length} video${added.length > 1 ? "s" : ""}${skipped.length ? ` · ${skipped.length} already in the library` : ""}`
+    : skipped.length ? "Those videos are already in your library" : "Nothing to import");
+  if (added.length) { setPage("library"); setFilter("todo"); }
+  refresh(true); scanImports();
+}
+async function runImport(label, jobs) {
+  if (importBusy) return toast("Still importing, one moment");
+  importBusy = true; $("#import-btn").disabled = true;
+  const results = [];
   try {
-    const r = await fetch("/api/import", { method: "POST", headers: { "Content-Type": "application/zip" }, body: f });
-    const d = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(d.error || `Import failed (${r.status})`);
-    const n = d.added.length, sk = d.skipped.length;
-    toast(n ? `Added ${n} video${n > 1 ? "s" : ""}${sk ? ` · ${sk} already in the library` : ""}. They're ready to schedule.` : sk ? "Those videos are already in your library." : "Nothing to import.");
-    setFilter("todo");
-    refresh(true);
-  } catch (err) { toast(err.message); } finally { btn.disabled = false; }
+    for (let i = 0; i < jobs.length; i++) {
+      toast(jobs.length > 1 ? `Importing ${i + 1} of ${jobs.length}…` : `Importing ${label}…`);
+      const r = await jobs[i]();
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || `Import failed (${r.status})`);
+      results.push(d);
+    }
+    importDone(results);
+  } catch (err) { toast(err.message); if (results.length) refresh(true); }
+  finally { importBusy = false; $("#import-btn").disabled = false; }
+}
+const postZip = (blob) => () => fetch("/api/import", { method: "POST", headers: { "Content-Type": "application/zip" }, body: blob });
+const postPath = (path) => () => fetch("/api/import/path", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path }) });
+
+async function scanImports() {
+  try { found = (await api("/api/import/scan")).found || []; } catch { found = []; }
+  const n = found.reduce((s, f) => s + f.new, 0);
+  $("#nav-import").textContent = n ? String(n) : "";
+  const box = $("#import-found");
+  box.hidden = !found.length;
+  box.innerHTML = found.length ? `<div class="if-h"><b>New videos found</b><span class="muted">${n} not in your library yet</span>${found.length > 1 ? `<button class="primary" data-imp-all>Import all</button>` : ""}</div>` +
+    found.map((f, i) => `<div class="if-row"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${f.kind === "zip" ? '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M10 7h1M10 10h1M10 13h1"/>' : '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>'}</svg>
+      <span class="if-name">${esc(f.name)}</span><span class="muted">${f.new === f.total ? `${f.new} videos` : `${f.new} new of ${f.total}`} · ${esc(f.where)}</span>
+      <button class="${found.length > 1 ? "btn" : "primary"}" data-imp="${i}">Import</button></div>`).join("") : "";
+}
+$("#import-found").addEventListener("click", (e) => {
+  const one = e.target.closest("[data-imp]"), all = e.target.closest("[data-imp-all]");
+  if (one) { const f = found[+one.dataset.imp]; runImport(f.name, [postPath(f.path)]); }
+  if (all) runImport("everything", found.map((f) => postPath(f.path)));
 });
+addEventListener("focus", scanImports);
+setInterval(() => { if (!document.hidden) scanImports(); }, 20000);
+scanImports();
+
+$("#import-btn").addEventListener("click", () => $("#import-file").click());
+$("#import-file").addEventListener("change", (e) => {
+  const files = [...e.target.files];
+  e.target.value = "";
+  if (files.length) runImport(files[0].name, files.map(postZip));
+});
+
+// Dropped folders are packed into a plain (uncompressed) zip in the browser, then sent like any zip.
+const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function crc32(buf) { let c = 0xffffffff; for (let i = 0; i < buf.length; i++) c = CRC[(c ^ buf[i]) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; }
+async function packZip(files) {
+  const enc = new TextEncoder(), parts = [], central = [];
+  let off = 0;
+  for (const { path, file } of files) {
+    const name = enc.encode(path), data = new Uint8Array(await file.arrayBuffer()), crc = crc32(data);
+    const h = new DataView(new ArrayBuffer(30));
+    [[0, 0x04034b50, 4], [4, 20, 2], [14, crc, 4], [18, data.length, 4], [22, data.length, 4], [26, name.length, 2]].forEach(([o, v, n]) => n === 4 ? h.setUint32(o, v, true) : h.setUint16(o, v, true));
+    const c = new DataView(new ArrayBuffer(46));
+    [[0, 0x02014b50, 4], [4, 20, 2], [6, 20, 2], [16, crc, 4], [20, data.length, 4], [24, data.length, 4], [28, name.length, 2], [42, off, 4]].forEach(([o, v, n]) => n === 4 ? c.setUint32(o, v, true) : c.setUint16(o, v, true));
+    parts.push(h, name, data); central.push(c, name);
+    off += 30 + name.length + data.length;
+  }
+  const size = central.reduce((s, x) => s + x.byteLength, 0), end = new DataView(new ArrayBuffer(22));
+  [[0, 0x06054b50, 4], [8, files.length, 2], [10, files.length, 2], [12, size, 4], [16, off, 4]].forEach(([o, v, n]) => n === 4 ? end.setUint32(o, v, true) : end.setUint16(o, v, true));
+  return new Blob([...parts, ...central, end], { type: "application/zip" });
+}
+async function walk(entry, prefix, out, depth = 0) {
+  if (entry.isFile) {
+    if (/^(reel\.json|video\.mp4|poster\.jpg)$/.test(entry.name)) out.push({ path: prefix + entry.name, file: await new Promise((ok, no) => entry.file(ok, no)) });
+    return;
+  }
+  if (depth > 3) return;
+  const reader = entry.createReader();
+  for (;;) {
+    const batch = await new Promise((ok, no) => reader.readEntries(ok, no));
+    if (!batch.length) break;
+    for (const e of batch) await walk(e, prefix + entry.name + "/", out, depth + 1);
+  }
+}
+const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes("Files") && !dragId;
+let veilT = 0;
+addEventListener("dragover", (e) => {
+  if (!hasFiles(e)) return;
+  e.preventDefault(); e.dataTransfer.dropEffect = "copy";
+  $("#drop-veil").hidden = false; clearTimeout(veilT); veilT = setTimeout(() => $("#drop-veil").hidden = true, 200);
+});
+addEventListener("drop", async (e) => {
+  if (!hasFiles(e)) return;
+  e.preventDefault(); $("#drop-veil").hidden = true;
+  const entries = [...e.dataTransfer.items].map((it) => it.webkitGetAsEntry && it.webkitGetAsEntry()).filter(Boolean);
+  const jobs = [];
+  for (const en of entries) {
+    if (en.isFile && /\.zip$/i.test(en.name)) jobs.push(postZip(await new Promise((ok, no) => en.file(ok, no))));
+    else if (en.isDirectory) { const out = []; await walk(en, "", out); if (out.length) jobs.push(async () => postZip(await packZip(out))()); }
+  }
+  if (!jobs.length) return toast("Drop a .zip or a folder of Fragle videos");
+  runImport(entries[0].name, jobs);
+});
+
+// charts are drawn at their real pixel width, so redraw them when the window is resized
+let chartResize = 0;
+addEventListener("resize", () => { clearTimeout(chartResize); chartResize = setTimeout(() => { if (page === "overview" && loaded) renderOverview(); }, 150); });
+
+// a poster or thumbnail that can't load shows as an empty tile instead of a broken-image icon
+document.addEventListener("error", (e) => {
+  const img = e.target;
+  if (img.tagName === "IMG" && !img.classList.contains("noimg")) { img.classList.add("noimg"); img.removeAttribute("src"); img.alt = ""; }
+}, true);

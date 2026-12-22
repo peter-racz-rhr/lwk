@@ -27,6 +27,10 @@ Filter by **All / Men / Women / Unisex**. Each mode and filter has its own **Dai
 
 The hidden bottle is drawn on a canvas from a copy shrunk to a few pixels wide, and the sharp photo is only added to the page when the round ends, so it can't be dragged out or saved early. Blurred notes use stand-in text, so the real names aren't in the page source either.
 
+## Deploy
+
+The game is a static-assets Worker named `play` at https://play.fragle.workers.dev/. Cloudflare Workers Builds deploys it on every push to `claude/fragrance-guessing-game-eysh3y` (root directory `/`, deploy command `npx wrangler deploy`), using `wrangler.jsonc` at the repo root. `worker.js` adds the bio-link counter (`/ig`, `/hit`, `/api/counts`) on a D1 database. To deploy by hand, run `npx wrangler deploy` from the repo root.
+
 ## Run it
 
 Static site, no build step. Open `index.html` or serve the folder (`npx serve .`).
@@ -56,7 +60,7 @@ Before making the site public:
 2. **Get Fragrantica's permission, or replace their content.** The notes, ratings and votes are a copy of Fragrantica's database, and the bottle photos are hotlinked from their image server. In the EU a database like that is protected by the sui generis database right, and product photos by copyright. A free fan game lowers the risk but does not remove it. Write to Fragrantica and ask; if they say no, swap the photos for ones you are licensed to use and rebuild the data from a source you may use.
 3. **Have the legal pages checked** by a lawyer for your country. They are a starting point drafted from how the site actually works, not legal advice.
 4. If you mainly target Hungarian players, add Hungarian versions of the three legal pages.
-5. The canonical links, sitemap and preview image use https://fragle.peter-racz-rhr.workers.dev/. If you move to your own domain, replace that address in the HTML files, `sitemap.xml` and `robots.txt`.
+5. The canonical links, sitemap and preview image use https://play.fragle.workers.dev/. If you move to your own domain, replace that address in the HTML files, `sitemap.xml` and `robots.txt`.
 
 ## Security
 
