@@ -595,6 +595,8 @@ def import_source(src):
     if not folders:
         raise ValueError("No Fragle videos in there (each needs a folder with reel.json and video.mp4).")
     added, skipped = [], []
+    now = time.time()
+    taken = [v["scheduled_at"] for v in list_videos() if v["scheduled_at"] and not v["posted"]]
     for folder, vid in folders:
         if os.path.exists(os.path.join(LIB, vid)):
             skipped.append(vid)
@@ -605,8 +607,13 @@ def import_source(src):
         except (ValueError, UnicodeDecodeError, OSError):
             skipped.append(vid)
             continue
+        when = reel.get("scheduled_at") if not reel.get("posted") else None
         for k in ("posted", "posted_at", "scheduled_at", "media_id", "permalink", "post_error"):
             reel.pop(k, None)  # starts fresh here: ready to schedule
+        # a planned time that comes with the video is kept if it's still ahead and doesn't clash with another post
+        if isinstance(when, (int, float)) and when > now + 300 and all(abs(when - t) >= 20 * 60 for t in taken):
+            reel["scheduled_at"] = when
+            taken.append(when)
         reel["id"] = vid
         reel.setdefault("created", time.time())
         tmp = os.path.join(LIB, f"_import-{vid}")
@@ -625,6 +632,11 @@ def import_source(src):
         os.replace(tmp, os.path.join(LIB, vid))
         added.append(vid)
     return added, skipped
+
+
+def scheduled_of(ids):
+    ids = set(ids)
+    return [v["id"] for v in list_videos() if v["id"] in ids and v["scheduled_at"] and not v["posted"]]
 
 
 def import_zip(data):
@@ -902,7 +914,7 @@ class Handler(SimpleHTTPRequestHandler):
                 added, skipped = import_path(want)
             except (ValueError, OSError) as e:
                 return self.send_json({"error": str(e)}, 400)
-            return self.send_json({"ok": True, "added": added, "skipped": skipped})
+            return self.send_json({"ok": True, "added": added, "skipped": skipped, "scheduled": scheduled_of(added)})
         if path == "/api/import":
             n = int(self.headers.get("Content-Length") or 0)
             if n <= 0 or n > 1500 * 1024 * 1024:
@@ -912,7 +924,7 @@ class Handler(SimpleHTTPRequestHandler):
                 added, skipped = import_zip(data)
             except ValueError as e:
                 return self.send_json({"error": str(e)}, 400)
-            return self.send_json({"ok": True, "added": added, "skipped": skipped})
+            return self.send_json({"ok": True, "added": added, "skipped": skipped, "scheduled": scheduled_of(added)})
         if path == "/api/phone/cloud-reset":
             try:
                 cloud.reset_phone_key()

@@ -1183,7 +1183,9 @@ function importDone(results) {
   const added = results.flatMap((d) => d.added || []), skipped = results.flatMap((d) => d.skipped || []);
   toast(added.length ? `Added ${added.length} video${added.length > 1 ? "s" : ""}${skipped.length ? ` · ${skipped.length} already in the library` : ""}`
     : skipped.length ? "Those videos are already in your library" : "Nothing to import");
-  if (added.length) { setPage("library"); setFilter("todo"); }
+  const sched = results.flatMap((d) => d.scheduled || []);
+  if (sched.length) { toast(`Added ${added.length} · ${sched.length} already scheduled on the calendar`); setPage("posts"); }
+  else if (added.length) { setPage("library"); setFilter("todo"); }
   refresh(true); scanImports();
 }
 async function runImport(label, jobs) {
